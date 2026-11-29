@@ -18,18 +18,18 @@
 
 set -euo pipefail
 
+# root check
+if [ "$(command -p id -u)" != "0" ]; then
+    echo "$(command -p date '+%Y-%m-%d %H:%M:%S') ERROR: This script must be run as root -abort" >&2
+    exit 1
+fi
+
 # ------------------------------------------------------------------------------
 # REQUIREMENTS
 # ------------------------------------------------------------------------------
 
 # path for cron
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-
-# root check
-if [ "$(id -u)" != "0" ]; then
-    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: This script must be run as root -abort" >&2
-    exit 1
-fi
 
 # logging
 log_file="/var/log/suridata.log"
@@ -276,7 +276,7 @@ if (
     chmod 600 "$backup_part"
     if ! mv -fT -- "$backup_part" "$backup_zip"; then
         rm -f "$backup_part"
-        log "ERROR: rename $(basename "$backup_zip"). check chmod -abort"
+        log "ERROR: cannot rename to $(basename "$backup_zip") -abort"
         exit 1
     fi
     log "INFO: backup written to $(basename "$backup_zip")"

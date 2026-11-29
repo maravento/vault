@@ -16,15 +16,15 @@
 
 set -euo pipefail
 
-# ------------------------------------------------------------------------------
-# REQUIREMENTS
-# ------------------------------------------------------------------------------
-
 # root check
 if [ "$(id -u)" != "0" ]; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: This script must be run as root -abort" >&2
     exit 1
 fi
+
+# ------------------------------------------------------------------------------
+# REQUIREMENTS
+# ------------------------------------------------------------------------------
 
 # awk is a command, not a package: check it before its first use
 command -v awk >/dev/null 2>&1 || { echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: awk not found -abort" >&2; exit 1; }
@@ -145,32 +145,75 @@ acl_fix_perms() {
 }
 
 # LIST DOWNLOAD
-# Download a list only when it is missing or empty; return 1 if unavailable
-# Usage: fetch_list <file> <url>
-fetch_list() {
-    local list_file="$1" list_url="$2" list_rc=0 list_code
-    [ -s "$list_file" ] && return 0
-    # Download labels: rules.md, Etiquetas de descarga
-    list_code=$(curl -sL --connect-timeout 10 --retry 3 --retry-delay 2 \
-        -w '%{http_code}' -o "$list_file" "$list_url") || list_rc=$?
-    case "${list_code:-000}" in
-        2*) if (( list_rc == 0 )); then
-                log "SAVED: $(basename "$list_url")"
+# Download only HTTP 200 responses with a nonempty body
+download_list_file() {
+    local target="$1" url="$2" code rc=0
+    code=$(curl -sL --connect-timeout 10 --retry 3 --retry-delay 2 \
+        -w '%{http_code}' -o "$target" "$url") || rc=$?
+    case "${code:-000}" in
+        200)
+            if (( rc != 0 )); then
+                log "PARTIAL: $url"
+            elif [ -s "$target" ]; then
+                return 0
             else
-                log "PARTIAL: $list_url"
-            fi ;;
-        000) log "TIMEOUT: $list_url" ;;
-        5*) log "BUSY: $list_code $list_url" ;;
-        404|410) log "BROKEN: $list_code $list_url" ;;
-        *) log "HTTP_ERROR: $list_code $list_url" ;;
+                log "HTTP_ERROR: $code empty body $url"
+            fi
+            ;;
+        000) log "TIMEOUT: $url" ;;
+        5*) log "BUSY: $code $url" ;;
+        404|410) log "BROKEN: $code $url" ;;
+        *) log "HTTP_ERROR: $code $url" ;;
     esac
-    if [[ "${list_code:-000}" == 2* ]] && (( list_rc == 0 )); then
-        return 0
-    fi
-    rm -f "$list_file"
-    log "INFO: $(basename "$list_file") not available, rule -skip"
     return 1
 }
+
+# Reuse the local list or install a download verified against its SHA-256
+# Usage: fetch_list <file> <url>
+fetch_list() (
+    local list_file="$1" list_url="$2" name stage_dir checksum expected actual
+    [ -s "$list_file" ] && return 0
+    name=${list_file##*/}
+    if ! getent hosts www.google.com >/dev/null 2>&1; then
+        log "WARNING: no internet, $name rule skipped -alert"
+        return 1
+    fi
+    if ! stage_dir=$(mktemp -d -- "$list_file.XXXXXX"); then
+        log "WARNING: no temp dir for $name, rule skipped -alert"
+        return 1
+    fi
+    trap 'rm -rf -- "$stage_dir"' EXIT
+
+    if ! download_list_file "$stage_dir/$name.sha256" "$list_url.sha256"; then
+        log "WARNING: $name SHA-256 unavailable, skipped -alert"
+        return 1
+    fi
+    checksum=$(< "$stage_dir/$name.sha256")
+    if [[ ! "$checksum" =~ ^([[:xdigit:]]{64})[[:blank:]]+[*]?"$name"$ ]]; then
+        log "WARNING: $name SHA-256 invalid, skipped -alert"
+        return 1
+    fi
+    expected=${BASH_REMATCH[1],,}
+    log "SAVED: $name.sha256"
+
+    if ! download_list_file "$stage_dir/$name" "$list_url"; then
+        log "WARNING: $name not available, rule skipped -alert"
+        return 1
+    fi
+    if ! actual=$(sha256sum < "$stage_dir/$name"); then
+        log "WARNING: cannot hash $name, rule skipped -alert"
+        return 1
+    fi
+    if [[ "${actual%% *}" != "$expected" ]]; then
+        log "WARNING: $name SHA-256 mismatch, skipped -alert"
+        return 1
+    fi
+    if ! mv -fT -- "$stage_dir/$name" "$list_file"; then
+        log "WARNING: cannot save $name, rule skipped -alert"
+        return 1
+    fi
+    log "SAVED: $name"
+)
 
 # NETWORK WAIT
 # Wait until WAN and LAN are up, wired, and hold a global IPv4 address
@@ -857,40 +900,6 @@ done
 # Optional and disabled by default: uncomment this block and PORT LIST above
 # to enable it. 443 is never taken from the list, see HTTPS PATH.
 # path: /etc/acl/blockports.txt
-# Block Direct Connections:
-# - HTTPs (443) - TCP/UDP: skipped here, see HTTPS PATH
-# - HTTPs Fallback (4444,9443) - TCP
-# - DoT (853,8053) - TCP
-# - DNS over QUIC DoQ (784) - UDP
-# - DoQ Fallback (8853) - UDP
-# - OpenVPN (1194) - UDP
-# - L2TP/IPsec (1701) - UDP
-# - IPsec IKE (500) - UDP
-# - IPsec NAT-T (4500) - UDP
-# - WireGuard (51820) - UDP
-# - SOCKS5 proxies (1080) - TCP
-# - Shadowsocks (7300) - TCP/UDP
-# - HTTP-Proxy Alternative (8080,8000,3130) - TCP
-# - Spotify (4070) - TCP
-#
-# Block legacy, risky or potentially abusive services:
-# - Echo (7) - TCP/UDP
-# - CHARGEN (19) - TCP/UDP
-# - FTP (20,21) - TCP
-# - SSH (22) - TCP
-# - 6to4 (41,43,44,58,59,60,3544) - UDP
-# - FINGER (79) - TCP
-# - PPTP (1723) - TCP
-# - TOR Ports (9001,9050,9150) - TCP
-# - Brave Tor (9001:9004,9090,9101:9103,9030,9031,9050) - TCP
-# - IRC (6660-6669) - TCP
-# - Trojans/Metasploit (4444) - TCP
-# - SQL inyection/XSS (8088,8888) - TCP
-# - bittorrent (6881-6889,58251,58252,58687,6969) - TCP/UDP
-# - others P2P (1000,1007,1337,2760,4662,4672,5001) - TCP/UDP
-# - Cryptomining (3333,5555,6666,7777,8848,9999,14444,14433,45560) - TCP
-# - WINS (42) - TCP/UDP
-# - BTC/ETH (8332,8333,8545,30303) - TCP
 #if (( blockports_ok )); then
 #    if ! ipset list blockports &>/dev/null; then
 #        ipset create blockports bitmap:port range 0-65535 -exist
@@ -898,7 +907,8 @@ done
 #        ipset flush blockports
 #    fi
 #    # 443 is handled by HTTPS PATH below, so the list never decides it
-#    for blocked_ports in $(sort -V -u "$blockports_file" 2>/dev/null); do
+#    # comment text is dropped first so its words are never read as ports
+#    for blocked_ports in $(sed 's/[[:space:]]*#.*//' "$blockports_file" 2>/dev/null | sort -V -u); do
 #        [[ "$blocked_ports" =~ $UH_UINT ]] && [ "${#blocked_ports}" -le 5 ] && [ "$blocked_ports" -le 65535 ] && [ "$blocked_ports" != 443 ] && ipset add blockports "$blocked_ports" -exist
 #    done
 #    for proto_name in tcp udp; do
@@ -914,6 +924,8 @@ done
 
 # Block 6to4 (IPv6-in-IPv4 tunneling) - prevents LAN clients from bypassing
 # IPv4-based firewall rules via IPv6 tunnel encapsulation
+# Protocol 41 is the tunnel itself. 43, 44, 58, 59 and 60 are IPv6 header types
+# that only travel inside it, so dropping 41 covers them: no rule, not ports.
 iptables -A FORWARD -i "$INTERFACESv4" -p 41 -j DROP
 
 # NETBIOS NMBD (disabled in smb.conf)

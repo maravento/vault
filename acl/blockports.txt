@@ -1,32 +1,69 @@
+# BLOCKPORTS
+# path: /etc/acl/blockports.txt
+# One port per line. Put # before a port to allow it.
+# Alternate HTTPS (4444, 9443): HTTPS on non-standard ports to skip the proxy. 4444 is also the Metasploit default
+4444
+9443
+# DNS over TLS, DoT (853, 8053): encrypted DNS that skips the local DNS
+853
+8053
+# DNS over QUIC, DoQ (784): encrypted DNS over UDP that skips the local DNS
+784
+# DoQ fallback (8853): same as DoQ, on an alternate port
+8853
+# OpenVPN (1194): VPN tunnel
+1194
+# L2TP (1701): VPN tunnel, usually paired with IPsec
+1701
+# IPsec IKE (500): key exchange of IPsec VPNs
+500
+# IPsec NAT-T (4500): IPsec VPN traffic through NAT
+4500
+# WireGuard (51820): VPN tunnel
+51820
+# SOCKS5 (1080): proxy that hides the real destination
+1080
+# Shadowsocks (7300): proxy made to evade filters. Not its default port
+7300
+# Alternative HTTP proxies (3130, 8000): 3130 is the Squid ICP port, 8000 is a common alternate HTTP port
+3130
+8000
+# Spotify (4070): direct connection of the Spotify client
+4070
+# Echo (7): test service, abused in reflection attacks
 7
+# CHARGEN (19): character generator, abused in amplification attacks
 19
+# FTP (20, 21): file transfer without encryption
 20
 21
+# SSH (22): remote shell and tunnels, can be used to skip filters
 22
-42
-43
-44
-60
-79
-500
-784
-853
-1000
-1007
-1080
-1194
-1701
-1723
-3130
-3333
+# Teredo (3544): IPv6 tunnel over UDP. 6to4 is blocked by the protocol 41 rule in iptables.sh
 3544
-4070
-4444
-4500
-4662
-4672
-5001
-5555
+# FINGER (79): obsolete user information service
+79
+# PPTP (1723): old and insecure VPN
+1723
+# NFS (2049): network file sharing
+2049
+# WINS (42): obsolete Windows name service
+42
+# Tor (9001, 9050, 9150): anonymity network. 9001 is a relay, 9050 and 9150 are the local SOCKS ports
+9001
+9050
+9150
+# Brave Tor (9002-9004, 9030, 9031, 9090, 9101-9103): extra ports of the Tor used by Brave private windows
+9002
+9003
+9004
+9030
+9031
+9090
+9101
+9102
+9103
+# IRC (6660-6669): chat, also used to control botnets
 6660
 6661
 6662
@@ -37,6 +74,10 @@
 6667
 6668
 6669
+# Alternate HTTP (8088, 8888): web ports often used by test and admin panels
+8088
+8888
+# BitTorrent (6881-6889, 6969, 58251, 58252, 58687): P2P file sharing. 6969 is the tracker port
 6881
 6882
 6883
@@ -47,36 +88,26 @@
 6888
 6889
 6969
-7300
-7777
-8000
-8053
-8088
-8332
-8333
-8545
-8848
-8853
-8888
-9001
-9002
-9003
-9004
-9030
-9031
-9050
-9090
-9101
-9102
-9103
-9150
-9443
-9999
-14433
-14444
-30303
-45560
-51820
 58251
 58252
 58687
+# Other P2P (1000, 1007, 4662, 4672, 5001): 4662 and 4672 are eMule. The use of 1000, 1007 and 5001 is unconfirmed
+1000
+1007
+4662
+4672
+5001
+# Cryptomining (3333, 5555, 7777, 8848, 9999, 14433, 14444, 45560): common mining pool ports. 6666 is listed under IRC
+3333
+5555
+7777
+8848
+9999
+14433
+14444
+45560
+# Bitcoin and Ethereum (8332, 8333, 8545, 30303): node and RPC ports
+8332
+8333
+8545
+30303
