@@ -16,7 +16,6 @@
 203.0.113.0/24
 # RFC3068, RFC6751 - 6to4/6a44 Anycast
 192.88.99.0/24
-192.88.99.2/32
 # RFC5736 - IANA special purpose
 192.0.0.0/24
 # RFC2544 - Benchmark testing
@@ -27,4 +26,3 @@
 240.0.0.0/4
 # RFC919, RFC922 - Broadcast
 #255.255.255.255/32
-

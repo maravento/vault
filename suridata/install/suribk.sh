@@ -258,7 +258,8 @@ if (
     umask 077
     if [[ -t 2 ]] && zip_output=$(mktemp); then
         printf 'Compressing' >&2
-        while sleep 1; do printf '.' >&2; done &
+        # fd 200 is closed here so the orphan sleep cannot keep the lock after the script exits
+        while sleep 1; do printf '.' >&2; done 200>&- &
         progress_pid=$!
         trap '
             kill "$progress_pid" 2>/dev/null || true
