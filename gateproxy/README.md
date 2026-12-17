@@ -95,10 +95,10 @@ gateproxy/
 │       └── text-editor.wbm         # Webmin Text Editor module
 ├── scr/                            # deployed to: /etc/scr [0755 root:root]
 │   ├── bkconf.sh                   # configuration backup [0750 root:root]
+│   ├── gpwatch.sh                  # GateProxy services watchdog [0750 root:root]
 │   ├── iptables.sh                 # firewall rules and ipsets
 │   ├── killswitch.sh               # emergency traffic block [0750 root:root]
-│   ├── serverboot.sh               # service startup and restart [0750 root:root]
-│   └── serviceswatch.sh            # service watchdog [0750 root:root]
+│   └── serverboot.sh               # service startup and restart [0750 root:root]
 └── gpsetup.sh                      # installer
 ```
 
@@ -111,6 +111,9 @@ etc/
 │   └── gateproxy                   # scheduled tasks [0644 root:root]
 ├── gateproxy/                      # configuration directory [0750 root:root]
 │   └── gateproxy.env               # generated configuration [0640 root:root]
+├── logrotate.d/
+│   ├── gpwatch                     # gpwatch.sh log rotation [0644 root:root]
+│   └── iptables                    # firewall log rotation [0644 root:root]
 └── squid/
     └── acl/                        # Squid ACL directory [0755 root:root]
 ```
@@ -253,6 +256,7 @@ curl http://SERVER_IP:18800/wpad.pac
 | :--- | :--- | :--- |
 | `python3` | Required dependency: abort installation if it is not installed | Dependencia requerida: abortar la instalación si no está instalado |
 | UDP `67` | DHCP port in use, or the check cannot be completed: abort installation | Puerto DHCP ocupado, o la comprobación no puede completarse: abortar la instalación |
+| Port `53` | Another DNS server uses `127.0.0.1` or all addresses, or the check cannot be completed: abort installation. `systemd-resolved` does not count | Otro servidor DNS usa `127.0.0.1` o todas las direcciones, o la comprobación no puede completarse: abortar la instalación. `systemd-resolved` no cuenta |
 | `bind9`, `pdns-recursor`, `unbound` | DNS: abort before installing packages; pydhcp checks again before its own installation | DNS: abortar antes de instalar paquetes; pydhcp vuelve a comprobar antes de su instalación |
 | `isc-dhcp-server`, `kea-dhcp4-server`, `udhcpd` | DHCP: abort installation | DHCP: abortar la instalación |
 | `squid`, `squid3`, `squid-openssl` | Proxy: abort installation | Proxy: abortar la instalación |
@@ -487,6 +491,32 @@ BACKUP_DIR=/etc/bak/gateproxy
 | FreeFileSync | File mirror sync, updated weekly by `/etc/scr/ffsupdate.sh` | Sincronización espejo de archivos, actualizada cada semana por `/etc/scr/ffsupdate.sh` |
 | `bkconf.sh` | Creates a configuration ZIP in `BACKUP_DIR` and retains three archives. Manual; `--install` registers its monthly task and `--uninstall` removes it | Crea un ZIP de configuración en `BACKUP_DIR` y conserva tres respaldos. Manual; `--install` registra su tarea mensual y `--uninstall` la elimina |
 
+##### Manual Recovery
+
+| Description | Descripción |
+|---|---|
+| **No automatic restore**. `bkconf.sh` saves the configuration of the whole server and has no `--restore`. Recover only the files you need, one by one. | **Sin restauración automática**. `bkconf.sh` guarda la configuración de todo el servidor y no tiene `--restore`. Recupere solo los archivos que necesite, uno por uno. |
+| **Do not extract a whole backup over `/`**. It would replace `/etc/fstab`, `/etc/netplan` and all of `/var/www` with those of that date. The server might not start, might lose its network, or might lose current data. | **No extraiga una copia completa sobre `/`**. Reemplazaría `/etc/fstab`, `/etc/netplan` y todo `/var/www` por los de esa fecha. El servidor podría no arrancar, quedar sin red o perder datos actuales. |
+| **Other projects**. PyDHCP, UHM, SMBStack, Proxymon and Suridata have their own backup script with `--restore`. | **Otros proyectos**. PyDHCP, UHM, SMBStack, Proxymon y Suridata tienen su propio script de respaldo con `--restore`. |
+
+Example with `squid.conf` / Ejemplo con `squid.conf`:
+
+```bash
+# List the backups / Listar las copias
+sudo ls /etc/bak/gateproxy
+# Extract one file to a separate folder / Extraer un archivo a una carpeta aparte
+sudo unzip -K -X /etc/bak/gateproxy/bkconf_YYYYMMDD_HHMMSS.zip etc/squid/squid.conf -d /root/recovery
+# Compare it with the current one / Compararlo con el actual
+sudo diff /root/recovery/etc/squid/squid.conf /etc/squid/squid.conf
+# Keep the current one and replace it / Guardar el actual y reemplazarlo
+sudo cp -a /etc/squid/squid.conf /etc/squid/squid.conf.bak
+sudo cp -a /root/recovery/etc/squid/squid.conf /etc/squid/squid.conf
+# Check it and reload Squid / Comprobarlo y recargar Squid
+sudo squid -k parse && sudo systemctl reload squid
+# Remove the folder / Eliminar la carpeta
+sudo rm -r /root/recovery
+```
+
 #### ACL Structure
 
 | Function | Description | Descripción |
@@ -692,7 +722,8 @@ BACKUP_DIR=/etc/bak/gateproxy
 | :--- | :--- | :--- | :--- | :--- |
 | `iptables.sh` | `scr/` | manual | Load firewall rules and ipsets. Some deployed tools — <code>iptables.sh</code> here, and pydhcp's own <code>pyleases.sh</code> — are never added to cron automatically by any installer. Scheduling them (or not) is entirely up to the operator, based on their own needs. | Carga las reglas del firewall y los ipsets. Algunas herramientas desplegadas — <code>iptables.sh</code> aquí, y <code>pyleases.sh</code> de pydhcp — nunca se agregan al cron automáticamente por ningún instalador. Programarlas (o no) queda enteramente a criterio del operador, según sus necesidades. |
 | `serverboot.sh` | `scr/` | manual (`alias server`) | Waits for network readiness, reloads DHCP and Squid, then restarts Apache, available Samba services and rsyslog. Reports failures | Espera que la red esté disponible, recarga DHCP y Squid, y reinicia Apache, los servicios Samba disponibles y rsyslog. Informa los fallos |
-| `serviceswatch.sh` | `scr/` | every 5 min | Checks Webmin, Apache, Squid and rsyslog processes and attempts recovery when absent | Comprueba los procesos de Webmin, Apache, Squid y rsyslog e intenta recuperarlos cuando están ausentes |
+| `gpwatch.sh` | `scr/` | every minute | Restarts Webmin, fail2ban, ttyd, Suricata and EveBox when they are stopped. It ignores missing or disabled services and waits ten minutes after a failed restart. Log: `/var/log/gpwatch.log` | Levanta Webmin, fail2ban, ttyd, Suricata y EveBox cuando están detenidos. Ignora los servicios que no existen o están deshabilitados y espera diez minutos tras un reinicio fallido. Log: `/var/log/gpwatch.log` |
+| `serviceswatch.sh` | PyDHCP, Proxymon, SMBStack, UHM | every minute | Restarts the services of those projects, including Apache, Squid, Unbound and rsyslog. The first of those installers deploys it, with its own file `/etc/cron.d/serviceswatch` | Levanta los servicios de esos proyectos, incluidos Apache, Squid, Unbound y rsyslog. Lo despliega el primero de esos instaladores, con su propio archivo `/etc/cron.d/serviceswatch` |
 | `killswitch.sh` | `scr/` | manual | Block all traffic in an emergency | Bloquea todo el tráfico en una emergencia |
 | `bkconf.sh` | `scr/` | manual; monthly with `--install` | Creates a configuration ZIP in `BACKUP_DIR` and retains three archives. `--install` registers its monthly task; `--uninstall` removes that task | Crea un ZIP de configuración en `BACKUP_DIR` y conserva tres respaldos. `--install` registra su tarea mensual; `--uninstall` elimina esa tarea |
 | `hwclock.sh` | external / externo | `@reboot` | Sync hardware clock | Sincroniza el reloj de hardware |
@@ -715,10 +746,10 @@ BACKUP_DIR=/etc/bak/gateproxy
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      During installation, <code>gpsetup.sh</code> replaces configuration placeholders with the selected values. Later changes are applied separately to each file. <code>iptables.sh</code> reads shared Squid ports from <code>proxymon.env</code> when it runs. Squid and the PAC use their own configuration files.
+      During installation, <code>gpsetup.sh</code> replaces configuration placeholders with the selected values. Later changes are applied separately to each file. <code>iptables.sh</code> holds the Squid, Proxymon and SMBStack ports as variables in its <code>SERVICE PORTS</code> block; edit them by hand if a port changes later. Squid and the PAC use their own configuration files.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      Durante la instalación, <code>gpsetup.sh</code> sustituye los marcadores de configuración por los valores seleccionados. Los cambios posteriores se aplican por separado a cada archivo. <code>iptables.sh</code> lee los puertos compartidos de Squid desde <code>proxymon.env</code> cuando se ejecuta. Squid y el PAC utilizan sus propios archivos de configuración.
+      Durante la instalación, <code>gpsetup.sh</code> sustituye los marcadores de configuración por los valores seleccionados. Los cambios posteriores se aplican por separado a cada archivo. <code>iptables.sh</code> contiene los puertos de Squid, Proxymon y SMBStack como variables en su bloque <code>SERVICE PORTS</code>; edítelas a mano si un puerto cambia después. Squid y el PAC utilizan sus propios archivos de configuración.
     </td>
   </tr>
 </table>

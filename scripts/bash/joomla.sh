@@ -210,9 +210,9 @@ done
 read_password() {
     local answer attempt
     for attempt in 1 2 3; do
-        read -r -sp "$1" answer
+        IFS= read -r -sp "$1" answer
         echo >&2
-        if [ -n "$answer" ]; then
+        if [[ "$answer" == *[![:space:]]* ]]; then
             printf '%s' "$answer"
             return 0
         fi
@@ -466,20 +466,29 @@ EOF
 }
 
 delete_joomla() {
-    read -r -sp "Enter the MySQL root password: " ROOTPASS
+    IFS= read -r -sp "Enter the MySQL root password: " ROOTPASS
     echo
-    if [ -z "$ROOTPASS" ]; then
+    if [[ "$ROOTPASS" != *[![:space:]]* ]]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: password cannot be empty -abort" >&2
         exit 1
     fi
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Removing Joomla..."
-    rm -rf /var/www/html/joomla
-
-    mysql -u root -p"${ROOTPASS}" <<EOF
+    # Database first: if it cannot be removed, the files stay
+    if command -v mysql >/dev/null; then
+        if ! mysql -u root -p"${ROOTPASS}" -e "SELECT 1" >/dev/null 2>&1; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot log in to MySQL as root -abort" >&2
+            exit 1
+        fi
+        mysql -u root -p"${ROOTPASS}" <<EOF || {
 DROP DATABASE IF EXISTS joomla_db;
 DROP USER IF EXISTS 'joomla_user'@'localhost';
 FLUSH PRIVILEGES;
 EOF
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: MySQL cleanup failed -abort" >&2
+            exit 1
+        }
+    fi
+    rm -rf /var/www/html/joomla
 
     a2dissite joomla.conf
     rm -f /etc/apache2/sites-available/joomla.conf

@@ -484,6 +484,17 @@ check_conflicts() {
     fi
 }
 
+# Unbound needs port 53 on 127.0.0.1 and the LAN address. A DNS server bound
+# to other addresses only, such as systemd-resolved, does not conflict.
+check_dns_port() {
+    local dns_listeners
+    dns_listeners=$(ss -H -tulnp 'sport = :53') || abort "cannot check port 53 -abort"
+    if awk '$5 ~ /^(0\.0\.0\.0|\*|127\.0\.0\.1):53$/ && !/"unbound"/ {found=1} END {exit !found}' <<< "$dns_listeners"; then
+        err "[1/2] port 53 in use by another DNS server"
+        abort "[2/2] stop that service before installing -abort"
+    fi
+}
+
 # overlapping packages
 warn_overlap() {
     local feature="$1"; shift
@@ -650,6 +661,8 @@ if ! dpkg -s python3 &>/dev/null; then
 fi
 failure_message="cannot check the required network port"
 check_port udp 67 "DHCP server"
+failure_message="cannot check port 53"
+check_dns_port
 failure_message="cannot check overlapping packages"
 warn_overlap "dhcp" dnsmasq
 if command -v ufw &>/dev/null && ufw status 2>/dev/null | grep -q "^Status: active"; then
@@ -1950,7 +1963,7 @@ chmod 644 /etc/logrotate.d/apache2
 # https://www.maravento.com/2019/06/instalar-modulo-webmin-por-linea-de.html
 download_url="https://raw.githubusercontent.com/webmin/webmin/master/setup-repos.sh"
 failure_message="cannot download $(basename "${download_url%%\?*}")"
-retry_cmd "download setup-repos.sh" curl -o setup-repos.sh "$download_url" || { report_failure; exit 1; }
+retry_cmd "download setup-repos.sh" curl -fL --connect-timeout 15 --max-time 60 -o setup-repos.sh "$download_url" || { report_failure; exit 1; }
 log "SAVED: setup-repos.sh"
 download_url=""
 failure_message="cannot set permissions on setup-repos.sh"
@@ -2435,6 +2448,9 @@ sleep 1
 log "INFO: Applying Config..."
 # squid
 cp -f /etc/squid/squid.conf{,.bak} &>/dev/null || true
+# serviceswatch.sh skips its checks while this file exists
+failure_message="cannot pause serviceswatch"
+touch /etc/cron.d/gpsetup.update-disabled
 systemctl stop squid.service &>/dev/null || true
 failure_message="cannot copy squid.conf"
 cp -f "$gp_path/conf/squid/squid.conf" /etc/squid/squid.conf
@@ -2443,6 +2459,8 @@ chown root:root /etc/squid/squid.conf
 failure_message="cannot set permissions on squid.conf"
 chmod 644 /etc/squid/squid.conf
 squid --foreground -z || warn "squid -z failed with custom config -alert"
+failure_message="cannot resume serviceswatch"
+rm -f /etc/cron.d/gpsetup.update-disabled
 squid -k parse >>"$log_file" 2>&1 || warn "squid.conf has errors -alert"
 pac_file="/var/www/wpad/wpad.pac"
 if [ -f "$pac_file" ] && grep -q "PROXY [0-9.]*:3128;" "$pac_file"; then
@@ -2489,8 +2507,10 @@ cat > /etc/logrotate.d/iptables <<'EOF'
     create 640 root adm
 }
 EOF
-chmod 644 /etc/logrotate.d/iptables
-chown root:root /etc/logrotate.d/iptables
+failure_message="cannot write gpwatch logrotate"
+sed 's/iptables/gpwatch/' /etc/logrotate.d/iptables > /etc/logrotate.d/gpwatch
+chmod 644 /etc/logrotate.d/iptables /etc/logrotate.d/gpwatch
+chown root:root /etc/logrotate.d/iptables /etc/logrotate.d/gpwatch
 # Default: leave /tmp and shared-memory mounts unchanged; see README.
 # Read-only shared memory is independent of the two /tmp alternatives.
 #echo 'none /run/shm tmpfs defaults,ro 0 0' | tee -a /etc/fstab &> /dev/null # Optional
@@ -2636,7 +2656,7 @@ cron_d_set "/etc/scr/hwclock.sh" "@reboot root /etc/scr/hwclock.sh"
 failure_message="cannot update the project cron file"
 cron_d_set "/etc/scr/blackusb.sh" "@reboot root /etc/scr/blackusb.sh --off"
 failure_message="cannot update the project cron file"
-cron_d_set "/etc/scr/serviceswatch.sh" "*/5 * * * * root /etc/scr/serviceswatch.sh"
+cron_d_set "/etc/scr/gpwatch.sh" "* * * * * root /etc/scr/gpwatch.sh"
 failure_message="cannot update the project cron file"
 cron_d_set "/etc/scr/cleaner.sh" "@weekly root /etc/scr/cleaner.sh"
 failure_message="cannot wait before the next attempt"

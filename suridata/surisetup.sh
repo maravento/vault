@@ -216,7 +216,7 @@ project_data=(drop.conf disable.conf suridata.txt)
 project_evebox=(evebox.yaml evebox.service)
 
 # apt packages this project needs; ulogd2 serves the NFLOG rule
-project_packages=(suricata suricata-update jq ipset iptables ulogd2 python3 curl ca-certificates zip logrotate cron iproute2 grep coreutils findutils util-linux sed libc-bin diffutils systemd)
+project_packages=(suricata suricata-update jq ipset iptables ulogd2 python3 curl ca-certificates zip unzip logrotate cron iproute2 grep coreutils findutils util-linux sed libc-bin diffutils systemd)
 
 # answers collected by ask_settings, written to suridata.env
 wan_iface=""
@@ -424,12 +424,15 @@ update_stop_service() {
     case "$state" in
         active|reloading|activating|deactivating) update_services+=("$unit") ;;
         inactive|failed) ;;
-        *) update_error "unexpected service state: $unit ($state)" ;;
+        *)
+            log "ERROR: [1/2] $unit state: $state"
+            update_error "[2/2] unexpected service state"
+            ;;
     esac
     update_stopped_services+=("$unit")
     systemctl stop "$unit" || update_error "cannot stop service: $unit"
     state=$(systemctl show -p ActiveState --value "$unit") || update_error "cannot inspect stopped: $unit"
-    [ "$state" = inactive ] || {
+    [[ "$state" = inactive || "$state" = failed ]] || {
         log "ERROR: [1/2] $unit state: $state"
         update_error "[2/2] $unit did not stop"
     }
@@ -442,7 +445,7 @@ update_wait_jobs() {
     done
     for unit in "${update_stopped_services[@]}"; do
         state=$(systemctl show -p ActiveState --value "$unit") || update_error "cannot inspect stopped: $unit"
-        [ "$state" = inactive ] || update_error "service restarted in update: $unit"
+        [[ "$state" = inactive || "$state" = failed ]] || update_error "service restarted in update: $unit"
     done
 }
 
@@ -463,7 +466,7 @@ update_apply() {
         if [ -z "$source" ]; then
             if [ ! -d "$(dirname "$target")" ]; then
                 install -d -m 755 -o root -g root -- "$(dirname "$target")" \
-                    || update_error "cannot prepare destination parent: $(basename "$target")"
+                    || update_error "cannot create dir for $(basename "$target")"
             fi
             continue
         fi
@@ -985,6 +988,9 @@ install_files() {
         [ -f "$data_dir/$file" ] || abort "$file not found in the repository -abort"
     done
 
+    # suridata.sh marks suridata as installed: write its env first
+    write_env
+
     failure_message="cannot copy the project scripts"
     cp -f "${project_scripts[@]/#/$install_dir/}" "$conf_dir/"
     failure_message="cannot set owner of the project scripts"
@@ -1100,7 +1106,7 @@ install_evebox() {
         failure_message="cannot create the APT keyrings directory"
         mkdir -p "$(dirname "$evebox_keyring")"
         failure_message="cannot download $(basename "$evebox_key_url")"
-        if ! retry_cmd "download signing key" curl -fsSL "$evebox_key_url" -o "$evebox_keyring"; then
+        if ! retry_cmd "download signing key" curl -fsSL --connect-timeout 15 --max-time 60 "$evebox_key_url" -o "$evebox_keyring"; then
             abort "cannot download the evebox key -abort"
         fi
         info "evebox key saved"
@@ -1195,7 +1201,6 @@ do_install() {
     install_packages suricata suricata-update ulogd2
     calculate_lan_network
     install_files
-    write_env
     configure_suricata
     install_evebox
     install_logrotate
@@ -1275,14 +1280,12 @@ do_uninstall() {
     esac
 
     # preventive backup before removing anything
-    if [ -x "$conf_dir/suribk.sh" ]; then
-        if bash "$conf_dir/suribk.sh"; then
-            info "backup taken with suribk.sh"
-        else
-            abort "suribk.sh: backup failed -abort"
-        fi
+    local backup_script="$conf_dir/suribk.sh"
+    [ -f "$backup_script" ] || backup_script="$install_dir/suribk.sh"
+    if bash "$backup_script"; then
+        info "backup taken with suribk.sh"
     else
-        abort "suribk.sh: missing or not executable -abort"
+        abort "suribk.sh: backup failed -abort"
     fi
 
     (umask 077; : >> "/var/lock/suricataupdate.lock") || abort "cannot open suricataupdate lock -abort"

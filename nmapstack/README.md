@@ -372,7 +372,7 @@ sudo ./nreport.sh
 #### Software
 
 - Apache2 with mod_php (not PHP-FPM — the vhost uses `SetHandler application/x-httpd-php`)
-- systemd, apache2, apache2-bin, apache2-data, apache2-doc, apache2-utils, libapache2-mod-php, php-cli, php-sqlite3, arp-scan, sqlite3, nmap, iproute2 (`ss`), logrotate, cron, procps, coreutils, findutils, util-linux, python3, zip, grep, diffutils, sed, libc-bin
+- systemd, apache2, apache2-bin, apache2-data, apache2-doc, apache2-utils, libapache2-mod-php, php-cli, php-sqlite3, arp-scan, sqlite3, nmap, iproute2 (`ss`), logrotate, cron, procps, coreutils, findutils, util-linux, python3, zip, unzip, grep, diffutils, sed, libc-bin
 
 `nwatchsetup.sh --install` and `--update` install the missing ones. `--uninstall` never uninstalls APT packages: other projects and the system may share them.
 
@@ -539,6 +539,20 @@ sudo bash nwatchsetup.sh
 | `sudo bash /var/www/nwatch/tools/nwatchbk.sh` | Create a backup now | Crear una copia ahora |
 | `sudo bash /var/www/nwatch/tools/nwatchbk.sh --install` | Register the `@monthly` cron entry | Registrar la entrada mensual en cron |
 | `sudo bash /var/www/nwatch/tools/nwatchbk.sh --uninstall` | Remove the cron entry, keeping the archives | Quitar la entrada de cron, conservando los archivos |
+| `sudo bash /var/www/nwatch/tools/nwatchbk.sh --restore` | Restore a backup chosen from the list | Restaurar una copia elegida de la lista |
+
+##### Restore
+
+| Description | Descripción |
+|---|---|
+| **Steps**. `--restore` lists the backups by date and asks you to choose one; Enter cancels. It shows what it replaces and asks you to type `RESTORE`. It then makes a new backup and stops if that fails. Nwatch must be installed. It works even if `nwatch.env` is missing or damaged. | **Pasos**. `--restore` lista las copias por fecha y pide elegir una; Enter cancela. Muestra lo que reemplaza y pide escribir `RESTORE`. Después hace una copia nueva y se detiene si esta falla. Nwatch debe estar instalado. Funciona aunque `nwatch.env` falte o esté dañado. |
+| **Restored**. `nwatch.env`, the web panel, the scripts, `ports_mode.conf`, the Apache site, and the project `logrotate` and cron files. | **Se restaura**. `nwatch.env`, el panel web, los scripts, `ports_mode.conf`, el sitio de Apache, y los archivos de `logrotate` y cron del proyecto. |
+| **Kept**. The current history of devices and ports, `nwatch.db`. Files that exist now and are not in the backup are also kept. | **Se conserva**. El historial actual de equipos y puertos, `nwatch.db`. También se conservan los archivos que existen hoy y no están en la copia. |
+| **Missing or damaged database**. If `nwatch.db` is missing or damaged, it is recovered from the backup. The damaged one is kept as `nwatch.db.damaged`, and only the last one is kept. It is included in the next backups; delete it when you no longer need it. | **Base de datos ausente o dañada**. Si `nwatch.db` falta o está dañado, se recupera de la copia. El dañado se conserva como `nwatch.db.damaged`, y solo se conserva el último. Entra en las copias siguientes; bórrelo cuando ya no lo necesite. |
+| **Not restored**. `nwatchbk.sh`, `port_scan_status.conf`, and `ports.conf`, which Apache shares with other sites. If port `9777` is not in `ports.conf`, a warning says to run `nwatchsetup.sh --update`. | **No se restaura**. `nwatchbk.sh`, `port_scan_status.conf` y `ports.conf`, que Apache comparte con otros sitios. Si el puerto `9777` no está en `ports.conf`, un aviso indica ejecutar `nwatchsetup.sh --update`. |
+| **Refused**. A damaged backup, one with unexpected files, one whose `nwatch.env` is invalid or has another `BACKUP_DIR`, one whose interfaces do not exist on this server, or one where a folder is a link on only one side. If `SERVER_IP` is not on this server, the backup is restored and a warning asks you to edit it. | **Se rechaza**. Una copia dañada, una con archivos inesperados, una cuyo `nwatch.env` es inválido o tiene otro `BACKUP_DIR`, una cuyas interfaces no existen en este servidor, o una donde una carpeta es un enlace en un solo lado. Si `SERVER_IP` no está en este servidor, la copia se restaura y un aviso pide editarlo. |
+| **Interruption**. Both monitors restart and stay running, even if they were stopped. With no connected interface, the start waits up to two minutes. If the restore fails, the message says what to do: repeat it, or choose the newest backup. After a failed restore the chosen backup is kept, so there can be more than three until the next backup or restore that ends well. | **Interrupción**. Los dos monitores se reinician y quedan en marcha, aunque estuvieran detenidos. Sin ninguna interfaz conectada, el arranque espera hasta dos minutos. Si la restauración falla, el mensaje indica qué hacer: repetirla o elegir la copia más nueva. Tras una restauración fallida se conserva la copia elegida; puede haber más de tres hasta el siguiente respaldo o restauración que termine bien. |
+| **After a failed update**. A failed `nwatchsetup.sh --update` leaves the project cron file paused, and the monitors and Apache stopped. `--restore` activates the cron file again and starts them. Choose a backup made before the failure: one made during the pause does not include the cron file. `--restore` does not run while `nwatchsetup.sh` is running. | **Después de una actualización fallida**. Un `nwatchsetup.sh --update` fallido deja en pausa el archivo cron del proyecto, y detenidos los monitores y Apache. `--restore` activa de nuevo el archivo cron y los inicia. Elija una copia anterior al fallo: una hecha durante la pausa no incluye el archivo cron. `--restore` no se ejecuta mientras `nwatchsetup.sh` esté en marcha. |
 
 #### nwatchenv.sh
 

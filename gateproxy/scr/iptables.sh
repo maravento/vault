@@ -293,7 +293,7 @@ create_acl() {
 # ------------------------------------------------------------------------------
 
 # Network configuration is read from its owner: DHCP from pydhcp,
-# WAN from gateproxy, and proxy ports from proxymon when installed.
+# WAN from gateproxy.
 
 # PERMS
 # Owner and mode of every .env this script reads
@@ -437,49 +437,12 @@ wan_iface="$WAN_IFACE"
 [[ " $UH_PREFIX " =~ [[:space:]]${SERV_MASK//./\\.}:([0-9]+)[[:space:]] ]]
 netmask_int="${BASH_REMATCH[1]}"
 
-# SQUID PORTS
-# Read optional shared ports without changing this script's network variables
-proxymon_env="/etc/proxymon/proxymon.env"
-if [ -e "$proxymon_env" ]; then
-    if [ ! -f "$proxymon_env" ]; then
-        log "ERROR: proxymon.env is not a regular file -abort"
-        exit 1
-    fi
-    squid_env_owner=$(stat -c %u "$proxymon_env") || {
-        log "ERROR: cannot read proxymon.env owner -abort"; exit 1;
-    }
-    squid_env_mode=$(stat -c %a "$proxymon_env") || {
-        log "ERROR: cannot read proxymon.env permissions -abort"; exit 1;
-    }
-    if [[ "$squid_env_owner" != 0 ]] || (( (8#$squid_env_mode & 022) != 0 )); then
-        log "ERROR: proxymon.env: unsafe owner or permissions -abort"
-        exit 1
-    fi
-    if ! squid_ports=$(
-        unset SQUID_MGR_PORT SQUID_INTERCEPT_PORT
-        load_pydhcp_env "$proxymon_env" 'SQUID_MGR_PORT SQUID_INTERCEPT_PORT' >/dev/null || exit 1
-        printf '%s|%s' "${SQUID_MGR_PORT:-}" "${SQUID_INTERCEPT_PORT:-}"
-    ); then
-        log "ERROR: cannot read ports from proxymon.env -abort"
-        exit 1
-    fi
-    IFS='|' read -r squid_port squid_intercept_port <<< "$squid_ports"
-    for squid_key in SQUID_MGR_PORT SQUID_INTERCEPT_PORT; do
-        if [[ "$squid_key" == SQUID_MGR_PORT ]]; then
-            squid_value="$squid_port"
-        else
-            squid_value="$squid_intercept_port"
-        fi
-        if ! [[ "$squid_value" =~ $UH_UINT ]] || [ "${#squid_value}" -gt 5 ] || [ "$squid_value" -lt 1 ] || [ "$squid_value" -gt 65535 ]; then
-            log "ERROR: proxymon.env: invalid $squid_key -abort"
-            exit 1
-        fi
-    done
-    unset squid_ports squid_key squid_value squid_env_owner squid_env_mode
-else
-    squid_port="3128"
-    squid_intercept_port="3129"
-fi
+# SERVICE PORTS
+# Change these values if the services listen on other ports
+squid_port=3128
+squid_intercept_port=3129
+proxymon_warn_port=18771
+smbstack_web_port=3092
 
 # ------------------------------------------------------------------------------
 # ACL
@@ -844,7 +807,7 @@ if [ -n "$mac2ip_rules" ]; then
             { arptables -A INPUT -i "$INTERFACESv4" --source-ip "$arp_ip" ! --source-mac "$arp_mac" -j DROP || true; }
     done
 else
-    log "WARNING: no static DHCP entries in $dhcp_conf -alert"
+    log "WARNING: no static DHCP entries in $(basename "$dhcp_conf") -alert"
 fi
 
 # MACUNLIMITED (MAC + IP for Access Points, Switch, etc.)
@@ -1002,10 +965,10 @@ done
 
 # PROXYMON: WARNING PAGE HTTP FOR BANDATA
 # https://github.com/maravento/proxymon
-iptables -A INPUT -i "$INTERFACESv4" -p tcp --dport 18771 -m set --match-set macports src -j ACCEPT
+iptables -A INPUT -i "$INTERFACESv4" -p tcp --dport "$proxymon_warn_port" -m set --match-set macports src -j ACCEPT
 # SMBSTACK
 # https://github.com/maravento/smbstack
-iptables -A INPUT -i "$INTERFACESv4" -p tcp --dport 3092 -m set --match-set macports src -j ACCEPT
+iptables -A INPUT -i "$INTERFACESv4" -p tcp --dport "$smbstack_web_port" -m set --match-set macports src -j ACCEPT
 
 # COMMONS PORTS
 # SMB / Microsoft-DS
@@ -1015,7 +978,7 @@ iptables -A INPUT -i "$INTERFACESv4" -p tcp --dport 445 -m set --match-set macpo
 iptables -A INPUT -i "$INTERFACESv4" -p udp -m multiport --dports 161,162,3289,3702,3910,3911 -m set --match-set macports src -j ACCEPT
 iptables -A INPUT -i "$INTERFACESv4" -p tcp -m multiport --dports 631,3910,3911,9100 -m set --match-set macports src -j ACCEPT
 iptables -A FORWARD -i "$INTERFACESv4" -o "$INTERFACESv4" -p udp -m multiport --dports 161,162,3289,3910,3911 -m set --match-set macports src -j ACCEPT
-iptables -A FORWARD -i "$INTERFACESv4" -o "$INTERFACESv4" -p tcp -m multiport --dports 3910,3911,9100 -m set --match-set macports src -j ACCEPT
+iptables -A FORWARD -i "$INTERFACESv4" -o "$INTERFACESv4" -p tcp -m multiport --dports 631,3910,3911,9100 -m set --match-set macports src -j ACCEPT
 # STUN/TURN (WebRTC, Teams, Meet, Zoom)
 iptables -A FORWARD -i "$INTERFACESv4" -o "$wan_iface" -p udp -m multiport --dports 3478:3481 -m set --match-set macports src -j ACCEPT
 iptables -A FORWARD -i "$INTERFACESv4" -o "$wan_iface" -p tcp -m multiport --dports 3478,5349 -m set --match-set macports src -j ACCEPT

@@ -230,7 +230,7 @@ delete_dns_record() {
     local api_token="$token_cloudflare"
     local zones_response
     zones_response=$(curl -sf -X GET "https://api.cloudflare.com/client/v4/zones?per_page=50" \
-        -H "Authorization: Bearer $api_token" -H "Content-Type: application/json") || {
+        -H @- -H "Content-Type: application/json" <<< "Authorization: Bearer $api_token") || {
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Cloudflare API unreachable, zone list -skip"
         return 0
     }
@@ -256,7 +256,7 @@ delete_dns_record() {
 
     local records_response
     records_response=$(curl -sf -X GET "https://api.cloudflare.com/client/v4/zones/${zone_id}/dns_records?name=${tunnel_hostname}" \
-        -H "Authorization: Bearer $api_token" -H "Content-Type: application/json") || {
+        -H @- -H "Content-Type: application/json" <<< "Authorization: Bearer $api_token") || {
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: could not query DNS records for '$tunnel_hostname', skipping -skip"
         return 0
     }
@@ -271,7 +271,7 @@ delete_dns_record() {
 
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Deleting DNS record for '$tunnel_hostname' (zone: $zone_name)..."
     if curl -sf -X DELETE "https://api.cloudflare.com/client/v4/zones/${zone_id}/dns_records/${record_id}" \
-        -H "Authorization: Bearer $api_token" -H "Content-Type: application/json" >/dev/null; then
+        -H @- -H "Content-Type: application/json" <<< "Authorization: Bearer $api_token" >/dev/null; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: DNS record for '$tunnel_hostname' deleted"
     else
         echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: failed to delete DNS record for '$tunnel_hostname' -alert"

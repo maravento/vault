@@ -123,6 +123,7 @@ python3 gitfolder.py https://github.com/maravento/vault/scripts
 - [Limit processes with CPU Limit (--start|--stop|--status)](https://raw.githubusercontent.com/maravento/vault/master/scripts/bash/cpulimit.sh)
 - [Port Kill (check port with: `sudo netstat -lnp | grep "port"`)](https://raw.githubusercontent.com/maravento/vault/master/scripts/bash/portkill.sh)
 - [Realtek Linux drivers](https://raw.githubusercontent.com/maravento/vault/master/scripts/bash/realtekdrv.sh)
+- [Services Watchdog for PyDHCP, Proxymon, SMBStack and UHM (--install|--uninstall)](https://raw.githubusercontent.com/maravento/vault/master/scripts/bash/serviceswatch.sh)
 
 #### Webmin Module Installation Tools
 

@@ -232,7 +232,7 @@ check_repo
 # dependencies
 # Every package the deployed components need. Installed by install_deps
 # in --install and --update.
-apt_deps=(systemd apache2 apache2-bin apache2-data apache2-doc apache2-utils libapache2-mod-php php-cli php-sqlite3 arp-scan sqlite3 nmap iproute2 logrotate cron procps coreutils findutils util-linux python3 zip grep diffutils sed libc-bin)
+apt_deps=(systemd apache2 apache2-bin apache2-data apache2-doc apache2-utils libapache2-mod-php php-cli php-sqlite3 arp-scan sqlite3 nmap iproute2 logrotate cron procps coreutils findutils util-linux python3 zip unzip grep diffutils sed libc-bin)
 
 # INTERFACE / NETWORK SELECTION
 # Virtual/loopback interfaces are never useful arp-scan targets and are
@@ -479,12 +479,15 @@ update_stop_service() {
     case "$state" in
         active|reloading|activating|deactivating) update_services+=("$unit") ;;
         inactive|failed) ;;
-        *) update_error "unexpected service state: $unit ($state)" ;;
+        *)
+            log "ERROR: [1/2] $unit state: $state"
+            update_error "[2/2] unexpected service state"
+            ;;
     esac
     update_stopped_services+=("$unit")
     systemctl stop "$unit" || update_error "cannot stop service: $unit"
     state=$(systemctl show -p ActiveState --value "$unit") || update_error "cannot inspect stopped: $unit"
-    [ "$state" = inactive ] || {
+    [[ "$state" = inactive || "$state" = failed ]] || {
         log "ERROR: [1/2] $unit state: $state"
         update_error "[2/2] $unit did not stop"
     }
@@ -497,7 +500,7 @@ update_wait_jobs() {
     done
     for unit in "${update_stopped_services[@]}"; do
         state=$(systemctl show -p ActiveState --value "$unit") || update_error "cannot inspect stopped: $unit"
-        [ "$state" = inactive ] || update_error "service restarted in update: $unit"
+        [[ "$state" = inactive || "$state" = failed ]] || update_error "service restarted in update: $unit"
     done
 }
 
@@ -518,7 +521,7 @@ update_apply() {
         if [ -z "$source" ]; then
             if [ ! -d "$(dirname "$target")" ]; then
                 install -d -m 755 -o root -g root -- "$(dirname "$target")" \
-                    || update_error "cannot prepare destination parent: $(basename "$target")"
+                    || update_error "cannot create dir for $(basename "$target")"
             fi
             continue
         fi
@@ -1032,7 +1035,7 @@ EOF
     fi
     chown root:root "$apache_rotate" && chmod 644 "$apache_rotate" \
         || { log "WARNING: cannot set ${apache_rotate#/etc/} permissions -alert"; return 0; }
-    log "INFO: ${apache_rotate#/etc/} replaced, previous kept as .bak -fixed"
+    log "INFO: ${apache_rotate#/etc/} replaced, .bak kept -fixed"
 }
 
 install_project_logrotate() {
@@ -1193,35 +1196,6 @@ PMODE
         exit 1
     fi
 
-    # apache vhost
-    if [ ! -f /etc/apache2/ports.conf.bak ]; then
-        cp -p /etc/apache2/ports.conf{,.bak} || {
-            log "ERROR: cannot back up ports.conf -abort"
-            exit 1
-        }
-    fi
-    sed -i "/^Listen .*:${vhost_port}\$/d" /etc/apache2/ports.conf
-    printf 'Listen 127.0.0.1:%s\n' "$vhost_port" | tee -a /etc/apache2/ports.conf
-    cp -f "$web_dir/nwatch.conf" /etc/apache2/sites-available/nwatch.conf || {
-        log "ERROR: cannot deploy nwatch.conf -abort"
-        exit 1
-    }
-    a2ensite -q nwatch.conf
-
-    systemctl daemon-reload
-    for apache_php_ini in /etc/php/*/apache2/php.ini; do
-        [ -f "$apache_php_ini" ] || continue
-        install_php_hardening "$apache_php_ini" || {
-            log "ERROR: cannot edit $apache_php_ini -abort"
-            exit 1
-        }
-    done
-
-    systemctl restart apache2 || {
-        log "ERROR: cannot restart apache2 -abort"
-        exit 1
-    }
-
     # save install config. The four tuning keys are written here with their
     # defaults, not left for the daemons to create on first start: a .env is
     # written by its installer or by the administrator, never by a script in
@@ -1259,6 +1233,35 @@ BACKUP_DIR=/etc/bak/nwatch
 ENV
     chown root:www-data "$nwatch_env"
     chmod 640 "$nwatch_env"
+
+    # apache vhost
+    if [ ! -f /etc/apache2/ports.conf.bak ]; then
+        cp -p /etc/apache2/ports.conf{,.bak} || {
+            log "ERROR: cannot back up ports.conf -abort"
+            exit 1
+        }
+    fi
+    sed -i "/^Listen .*:${vhost_port}\$/d" /etc/apache2/ports.conf
+    printf 'Listen 127.0.0.1:%s\n' "$vhost_port" | tee -a /etc/apache2/ports.conf
+    cp -f "$web_dir/nwatch.conf" /etc/apache2/sites-available/nwatch.conf || {
+        log "ERROR: cannot deploy nwatch.conf -abort"
+        exit 1
+    }
+    a2ensite -q nwatch.conf
+
+    systemctl daemon-reload
+    for apache_php_ini in /etc/php/*/apache2/php.ini; do
+        [ -f "$apache_php_ini" ] || continue
+        install_php_hardening "$apache_php_ini" || {
+            log "ERROR: cannot edit $apache_php_ini -abort"
+            exit 1
+        }
+    done
+
+    systemctl restart apache2 || {
+        log "ERROR: cannot restart apache2 -abort"
+        exit 1
+    }
 
     install_project_logrotate || { log "ERROR: cannot configure nwatch log rotation -abort"; exit 1; }
 
@@ -1308,7 +1311,14 @@ update_apache_port() {
 do_update() {
     check_requirements update
     [ -f "$nwatch_env" ] || { log "ERROR: nwatch is not installed -abort"; exit 1; }
+    local apache_missing=no
+    dpkg-query -W -f='${Status}' apache2 2>/dev/null | grep -q "ok installed" || apache_missing=yes
     install_deps
+    if [ "$apache_missing" = yes ]; then
+        # apache2-doc breaks after apache2 installs or upgrades
+        retry_cmd "install packages" env DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --reinstall apache2-doc \
+            || { log "ERROR: cannot reinstall apache2-doc -abort"; exit 1; }
+    fi
     update_reset /etc/cron.d/nwatch
     local file mode
     for file in index.php lan.html nwatchapi.php ports.html; do
