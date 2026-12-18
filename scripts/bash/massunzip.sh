@@ -46,7 +46,7 @@ if ! flock -n 200; then
     exit 1
 fi
 
-if ! apt-cache policy | grep -qE '/multiverse'; then
+if ! policy=$(apt-cache policy) || ! grep -qE '/multiverse' <<< "$policy"; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] run: sudo add-apt-repository multiverse" >&2
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [2/2] multiverse off; then sudo apt update -abort" >&2
     exit 1
@@ -97,9 +97,9 @@ for f in *.gz *.rar *.zip *.zip.001 *.7z *.7z.001; do
 
     matched=0
     for p in "${passw[@]}"; do
-        if 7z t -p"$p" "$f" &>/dev/null; then
+        if 7z t -p"$p" "./$f" &>/dev/null; then
             echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: password match '$f'"
-            if ! 7z x -y -p"$p" "$f" -aoa &>/dev/null; then
+            if ! 7z x -y -p"$p" "./$f" -aoa &>/dev/null; then
                 exit_status=1
                 echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: extraction failed: $f -alert"
             fi

@@ -1305,10 +1305,15 @@ failure_message="cannot apply Squid ports"
 apply_squid_ports
 
 failure_message="cannot calculate the server subnet"
-SERV_SUBNET="$(python3 -c "
-import ipaddress, sys
-print(ipaddress.IPv4Network(f'{sys.argv[1]}/{sys.argv[2]}', strict=False).network_address)
-" "$SERVER_IP" "$SERV_MASK")" || { failure_status=$?; report_failure; exit "$failure_status"; }
+# Subnet = each octet of the IP AND the same octet of the mask
+SERV_SUBNET=""
+if [[ "$SERVER_IP" =~ $UH_IPV4 && "$SERV_MASK" =~ $UH_NETMASK ]]; then
+    IFS=. read -r -a server_octets <<< "$SERVER_IP"
+    IFS=. read -r -a mask_octets <<< "$SERV_MASK"
+    SERV_SUBNET="$((server_octets[0] & mask_octets[0])).$((server_octets[1] & mask_octets[1]))"
+    SERV_SUBNET+=".$((server_octets[2] & mask_octets[2])).$((server_octets[3] & mask_octets[3]))"
+fi
+[ -n "$SERV_SUBNET" ] || { failure_status=1; report_failure; exit "$failure_status"; }
 info "Localnet: $SERV_SUBNET (from Server IP and Netmask)"
 
 if [ "$SERV_SUBNET" != "192.168.0.0" ]; then
@@ -1766,7 +1771,12 @@ PHP_HARDENING
 # Detect PHP version
 if command -v php &>/dev/null; then
     failure_message="cannot read the PHP version"
-    PHP_VERSION=$(php -r "echo PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION;" 2>/dev/null) || { failure_status=$?; report_failure; exit "$failure_status"; }
+    # First line of php -v: "PHP 8.3.6 (cli) ..."; keep major.minor
+    PHP_VERSION=$(php -v 2>/dev/null) || { failure_status=$?; report_failure; exit "$failure_status"; }
+    PHP_VERSION="${PHP_VERSION%%$'\n'*}"
+    PHP_VERSION="${PHP_VERSION#PHP }"
+    PHP_VERSION="${PHP_VERSION%%-*}"
+    PHP_VERSION=$(cut -d. -f1-2 <<< "${PHP_VERSION%% *}")
     if [[ ! "$PHP_VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
         abort "cannot read php version: '$PHP_VERSION' -abort"
     fi
@@ -1868,7 +1878,7 @@ while IFS= read -r -d '' acl_src; do
         cp "$acl_src" "$acl_dest"
     fi
 done < <(find "$gp_path/conf/squid/acl" -maxdepth 1 -type f -print0)
-# ACL directories and files, per rules.md BLOQUE 6, section 14
+# ACL directories and files
 shopt -s nullglob
 acl_prepare "$acl_root" 700 600 "$acl_mac_path/mac-limited.txt" \
     "$acl_mac_path/mac-unlimited.txt"

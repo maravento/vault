@@ -280,15 +280,33 @@ if [[ -n "${WAN_IFACE:-}" ]]; then
         exit 1
     fi
 fi
-local_ranges=$(python3 -c '
-import ipaddress, json, sys
-networks = [ipaddress.IPv4Network(sys.argv[1] + "/" + sys.argv[2], strict=False)]
-networks.extend(ipaddress.IPv4Interface(value).network for value in sys.argv[3:])
-print(json.dumps([[int(net.network_address), int(net.broadcast_address)] for net in networks]))
-' "$SERV_SUBNET" "$SERV_MASK" "${wan_cidrs[@]}") || {
-    log "ERROR: cannot calculate exclusion networks -abort"
-    exit 1
-}
+# JSON list of [first, last] addresses as integers: the LAN from
+# SERV_SUBNET and SERV_MASK, then each WAN prefix. jq reads it below.
+range_inputs=("$SERV_SUBNET/$SERV_MASK" "${wan_cidrs[@]}")
+local_ranges=""
+for range_input in "${range_inputs[@]}"; do
+    range_ip="${range_input%%/*}"
+    range_mask="${range_input#*/}"
+    if [[ "$range_mask" =~ ^(3[0-2]|[12][0-9]|[0-9])$ ]]; then
+        range_mask=$(( (0xFFFFFFFF << (32 - range_mask)) & 0xFFFFFFFF ))
+    elif [[ "$range_mask" =~ $UH_NETMASK ]]; then
+        IFS=. read -r -a range_octets <<< "$range_mask"
+        range_mask=$(( (range_octets[0] << 24) | (range_octets[1] << 16)
+            | (range_octets[2] << 8) | range_octets[3] ))
+    else
+        range_ip=""
+    fi
+    [[ "$range_input" == */* && "$range_ip" =~ $UH_IPV4 ]] || {
+        log "ERROR: cannot calculate exclusion networks -abort"
+        exit 1
+    }
+    IFS=. read -r -a range_octets <<< "$range_ip"
+    range_first=$(( ((range_octets[0] << 24) | (range_octets[1] << 16)
+        | (range_octets[2] << 8) | range_octets[3]) & range_mask ))
+    range_last=$(( range_first | (~range_mask & 0xFFFFFFFF) ))
+    local_ranges+="${local_ranges:+, }[$range_first, $range_last]"
+done
+local_ranges="[$local_ranges]"
 mapfile -t local_bounds < <(printf '%s' "$local_ranges" | jq -r '.[] | "\(.[0]) \(.[1])"')
 touch "$out_file"
 

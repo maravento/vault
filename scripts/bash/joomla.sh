@@ -160,7 +160,7 @@ retry_cmd() {
     done
 }
 
-# Download with the rules.md labels; a failed file is removed
+# Download a file and log the result; a failed file is removed
 get_file() {
     local source_url="$1" target_file="$2" http_code curl_status
     http_code=$(curl -sL --retry 2 --connect-timeout 10 -w '%{http_code}' -o "$target_file" "$source_url")
@@ -276,7 +276,12 @@ install_joomla() {
         exit 1
     }
 
-    PHP_VER=$(php -r "echo PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION;")
+    # First line of php -v: "PHP 8.3.6 (cli) ..."; keep major.minor
+    PHP_VER=$(php -v)
+    PHP_VER="${PHP_VER%%$'\n'*}"
+    PHP_VER="${PHP_VER#PHP }"
+    PHP_VER="${PHP_VER%%-*}"
+    PHP_VER=$(cut -d. -f1-2 <<< "${PHP_VER%% *}")
     PHP_INI="/etc/php/${PHP_VER}/apache2/php.ini"
 
     if [ -f "$PHP_INI" ]; then

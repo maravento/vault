@@ -80,8 +80,6 @@ installed_path="/etc/suricata/$(basename "$0")"
 # FUNCTIONS
 # ------------------------------------------------------------------------------
 
-# Monthly is the floor, not a recommendation: it exists so an untouched
-# system still has a recent copy. Run it by hand before any change.
 # CRON_D
 # Replace one task; retain other project tasks and serialize writers.
 cron_d_set() (
@@ -119,6 +117,8 @@ cron_d_set() (
     fi
 )
 
+# Monthly is the floor, not a recommendation: it exists so an untouched
+# system still has a recent copy. Run it by hand before any change.
 register_cron() {
     # Deploy self first: the cron entry must point at a path that exists,
     # whether this ran from the repo or from its final location.
@@ -201,6 +201,11 @@ do_backup() {
     # Build under a .part name so zip always starts from nothing, and so a failed
     # run can only ever delete its own work. The archive takes its final name once
     # zip has succeeded, which also keeps the retention glob from seeing a partial.
+    while [[ -e "$backup_zip" || -L "$backup_zip" \
+          || -e "${backup_zip}.part" || -L "${backup_zip}.part" ]]; do
+        sleep 1
+        backup_zip="${backup_dir}/suribk_$(date +%Y%m%d_%H%M%S).zip"
+    done
     backup_part="${backup_zip}.part"
     trap 'rm -f -- "$backup_part"; log "ERROR: backup interrupted -abort"; exit 130' INT
     if (
@@ -217,9 +222,9 @@ do_backup() {
                 cat -- "$zip_output" >&2
                 rm -f -- "$zip_output"
             ' EXIT
-            zip -r -q -y "$backup_part" "${backup_list[@]}" >"$zip_output" 2>&1
+            zip -MM -r -q -y "$backup_part" "${backup_list[@]}" >"$zip_output" 2>&1
         else
-            zip -r -q -y "$backup_part" "${backup_list[@]}"
+            zip -MM -r -q -y "$backup_part" "${backup_list[@]}"
         fi
     ); then
         trap - INT
@@ -418,7 +423,7 @@ do_restore() {
     for unit in "${units[@]}"; do
         if ! systemctl is-active --quiet "$unit"; then
             log "ERROR: [1/2] $unit does not start with this backup"
-            log "ERROR: [2/2] run --restore and pick the newest one -abort"
+            log "ERROR: [2/2] run --restore with a known good backup -abort"
             exit 1
         fi
     done
@@ -463,6 +468,7 @@ if ! source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/suridataenv.sh" 2>/
     exit 1
 fi
 env_keys='BACKUP_DIR'
+unset BACKUP_DIR
 # LOAD
 if [ "${1:-}" = "--restore" ]; then
     BACKUP_DIR="/etc/bak/suridata"
@@ -479,7 +485,10 @@ if [[ "${BACKUP_DIR:-}" != "$backup_dir" ]] \
 fi
 backup_zip="${backup_dir}/suribk_$(date +%Y%m%d_%H%M%S).zip"
 
-# Start
+# ------------------------------------------------------------------------------
+# ACTIONS
+# ------------------------------------------------------------------------------
+
 case "${1:-}" in
     --install)
         log "INFO: suribk start..."

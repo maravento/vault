@@ -158,12 +158,15 @@ def collect_links(resp, domain):
         final_url = resp.url
         links = set()
         for tag in soup.find_all("a", href=True):
-            href = urljoin(final_url, tag["href"])
-            norm = normalize_url(href)
-            if norm.startswith("http") and same_domain(norm, domain):
-                path = urlparse(norm).path.lower()
-                if not any(path.endswith(e) for e in SKIP_EXTENSIONS):
-                    links.add(norm)
+            try:
+                href = urljoin(final_url, tag["href"])
+                norm = normalize_url(href)
+                if norm.startswith("http") and same_domain(norm, domain):
+                    path = urlparse(norm).path.lower()
+                    if not any(path.endswith(e) for e in SKIP_EXTENSIONS):
+                        links.add(norm)
+            except ValueError:
+                continue
         return links
     except KeyboardInterrupt:
         raise

@@ -67,6 +67,7 @@ elif [ -n "${NEMO_SCRIPT_SELECTED_FILE_PATHS:-}" ]; then
     IFS=$'\n' read -d '' -r -a files <<< "$NEMO_SCRIPT_SELECTED_FILE_PATHS"
 elif [ "$#" -gt 0 ]; then
     files=("$@")
+    files=("${files[@]/#-/./-}")
 else
     selection=$(zenity --file-selection \
                        --multiple \
@@ -145,18 +146,22 @@ if [ "$choice" = "auto" ] && [ -e "$checksum_file" ]; then
     fi
 fi
 
-temp_dir=$(mktemp -d)
-manifest_file="$temp_dir/files.txt"
 checksum_dir=$(dirname "$checksum_file")
-
-out_file="${checksum_file}.tmp"
-trap 'rm -rf "$temp_dir"; rm -f "$out_file"' EXIT
+temp_dir=$(mktemp -d -- "$checksum_dir/.makemd5.XXXXXXXX" 2>/dev/null) ||
+    show_error "FAILED\n\nUnable to create checksum file.\nCheck that you have write permissions in the target directory."
+trap 'rm -rf -- "$temp_dir"' EXIT
+manifest_file="$temp_dir/files.txt"
+out_file="$temp_dir/checksums.txt"
 for file in "${files[@]}"; do
     if [[ "$file" == "$checksum_dir"* ]]; then
         rel_path=$(realpath --relative-to="$checksum_dir" "$file")
-        echo "$rel_path" >> "$manifest_file"
+        printf '%s\n' "$rel_path" >> "$manifest_file"
+    elif [[ "$file" != /* && "$(realpath -- "$checksum_dir")" != "$(pwd -P)" ]]; then
+        rel_dir=$(realpath --relative-to="$checksum_dir" -- "$(dirname -- "$file")")
+        rel_path="$rel_dir/$(basename -- "$file")"
+        printf '%s\n' "${rel_path#./}" >> "$manifest_file"
     else
-        echo "$file" >> "$manifest_file"
+        printf '%s\n' "$file" >> "$manifest_file"
     fi
 done
 
@@ -174,7 +179,7 @@ done
         progress=$((10 + (current * 80 / total_files)))
 
         echo "$progress"
-        echo "# Processing $(basename "$file_path") ($current/$total_files)..."
+        echo "# Processing $(basename -- "$file_path") ($current/$total_files)..."
 
         if [[ "$file_path" == /* ]]; then
             actual_file="$file_path"
@@ -182,7 +187,7 @@ done
             actual_file="$checksum_dir/$file_path"
         fi
 
-        if hash=$(md5sum "$actual_file" 2>/dev/null); then
+        if hash=$(md5sum < "$actual_file" 2>/dev/null); then
             checksum_only=$(echo "$hash" | awk '{print $1}')
             printf '%s %s\n' "$checksum_only" "$file_path" >> "$out_file"
         else

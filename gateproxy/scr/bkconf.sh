@@ -74,8 +74,6 @@ installed_path="/etc/scr/$(basename "$0")"
 # FUNCTIONS
 # ------------------------------------------------------------------------------
 
-# Monthly is the floor, not a recommendation: it exists so an untouched
-# system still has a recent copy. Run it by hand before any change.
 # CRON_D
 # Replace one task; retain other project tasks and serialize writers.
 cron_d_set() (
@@ -113,6 +111,8 @@ cron_d_set() (
     fi
 )
 
+# Monthly is the floor, not a recommendation: it exists so an untouched
+# system still has a recent copy. Run it by hand before any change.
 register_cron() {
     # Deploy self first: the cron entry must point at a path that exists,
     # whether this ran from the repo or from its final location.
@@ -193,6 +193,7 @@ load_gateproxy_env() {
     done < "$conf_file"
 }
 
+unset BACKUP_DIR
 # LOAD
 load_gateproxy_env "$gateproxy_env" 'BACKUP_DIR' || {
     log "ERROR: cannot load gateproxy.env -abort"
@@ -213,7 +214,10 @@ fi
 
 backup_zip="${backup_dir}/bkconf_$(date +%Y%m%d_%H%M%S).zip"
 
-# Start
+# ------------------------------------------------------------------------------
+# ACTIONS
+# ------------------------------------------------------------------------------
+
 case "${1:-}" in
     --install)
         log "INFO: bkconf start..."

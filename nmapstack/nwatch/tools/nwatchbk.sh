@@ -82,8 +82,6 @@ UH_UINT='^(0|[1-9][0-9]*)$'
 # FUNCTIONS
 # ------------------------------------------------------------------------------
 
-# Monthly is the floor, not a recommendation: it exists so an untouched
-# system still has a recent copy. Run it by hand before any change.
 # CRON_D
 # Replace one task; retain other project tasks and serialize writers.
 cron_d_set() (
@@ -121,6 +119,8 @@ cron_d_set() (
     fi
 )
 
+# Monthly is the floor, not a recommendation: it exists so an untouched
+# system still has a recent copy. Run it by hand before any change.
 register_cron() {
     # Deploy self first: the cron entry must point at a path that exists,
     # whether this ran from the repo or from its final location.
@@ -223,6 +223,11 @@ SQLITE_BACKUP
     # Build under a .part name so zip always starts from nothing, and so a failed
     # run can only ever delete its own work. The archive takes its final name once
     # zip has succeeded, which also keeps the retention glob from seeing a partial.
+    while [[ -e "$backup_zip" || -L "$backup_zip" \
+          || -e "${backup_zip}.part" || -L "${backup_zip}.part" ]]; do
+        sleep 1
+        backup_zip="${backup_dir}/nwatchbk_$(date +%Y%m%d_%H%M%S).zip"
+    done
     backup_part="${backup_zip}.part"
     trap 'rm -f -- "$backup_part"; log "ERROR: backup interrupted -abort"; exit 130' INT
     if (
@@ -239,9 +244,9 @@ SQLITE_BACKUP
                 cat -- "$zip_output" >&2
                 rm -f -- "$zip_output"
             ' EXIT
-            zip -r -q -y "$backup_part" "${backup_list[@]}" -x '*/nwatch.db' '*/nwatch.db-wal' '*/nwatch.db-shm' >"$zip_output" 2>&1
+            zip -MM -r -q -y "$backup_part" "${backup_list[@]}" -x '*/nwatch.db' '*/nwatch.db-wal' '*/nwatch.db-shm' >"$zip_output" 2>&1
         else
-            zip -r -q -y "$backup_part" "${backup_list[@]}" -x '*/nwatch.db' '*/nwatch.db-wal' '*/nwatch.db-shm'
+            zip -MM -r -q -y "$backup_part" "${backup_list[@]}" -x '*/nwatch.db' '*/nwatch.db-wal' '*/nwatch.db-shm'
         fi
     ); then
         trap - INT
@@ -493,14 +498,14 @@ do_restore() {
         if ! setsid --wait bash "/var/www/nwatch/tools/${daemon}.sh" --start 204>&- \
            || ! kill -0 "$(cat "/run/${daemon}.pid" 2>/dev/null)" 2>/dev/null; then
             log "ERROR: [1/2] $daemon does not start with this backup"
-            log "ERROR: [2/2] run --restore and pick the newest one -abort"
+            log "ERROR: [2/2] run --restore with a known good backup -abort"
             exit 1
         fi
     done
 
     if ! apache2ctl configtest >/dev/null 2>&1; then
         log "ERROR: [1/2] Apache rejects the configuration of this backup"
-        log "ERROR: [2/2] run --restore and pick the newest one -abort"
+        log "ERROR: [2/2] run --restore with a known good backup -abort"
         exit 1
     fi
     # A failed update leaves apache2 stopped
@@ -560,6 +565,7 @@ if ! source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/nwatchenv.sh" 2>/de
     exit 1
 fi
 env_keys='BACKUP_DIR'
+unset BACKUP_DIR
 # LOAD
 if [ "${1:-}" = "--restore" ]; then
     BACKUP_DIR="/etc/bak/nwatch"
@@ -576,7 +582,10 @@ if [[ "${BACKUP_DIR:-}" != "$backup_dir" ]] \
 fi
 backup_zip="${backup_dir}/nwatchbk_$(date +%Y%m%d_%H%M%S).zip"
 
-# Start
+# ------------------------------------------------------------------------------
+# ACTIONS
+# ------------------------------------------------------------------------------
+
 case "${1:-}" in
     --install)
         log "INFO: nwatchbk start..."

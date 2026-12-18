@@ -97,7 +97,7 @@ warn() { log "WARNING: $*"; }
 err() { log "ERROR: $*"; }
 abort() { err "$*"; exit 1; }
 
-# Download with the rules.md labels; a failed file is removed
+# Download a file and log the result; a failed file is removed
 get_file() {
     local source_url="$1" target_file="$2" http_code curl_status
     http_code=$(curl -sL --retry 2 --connect-timeout 10 -w '%{http_code}' -o "$target_file" "$source_url")
@@ -1085,5 +1085,9 @@ case "$action:$component" in
     --status:) run_action action_status || exit 1 ;;
     :) menu || exit 1 ;;
 esac
+
+# ------------------------------------------------------------------------------
+# END
+# ------------------------------------------------------------------------------
 
 log "INFO: unifisetup done"

@@ -88,12 +88,15 @@ def process_page(url, email, session):
         links = set()
         domain = urlparse(url).netloc
         for tag in soup.find_all("a", href=True):
-            href = urljoin(resp.url, tag["href"])
-            norm = normalize_url(href)
-            if norm.startswith("http") and same_domain(norm, domain):
-                path = urlparse(norm).path.lower()
-                if not any(path.endswith(e) for e in SKIP_EXTENSIONS):
-                    links.add(norm)
+            try:
+                href = urljoin(resp.url, tag["href"])
+                norm = normalize_url(href)
+                if norm.startswith("http") and same_domain(norm, domain):
+                    path = urlparse(norm).path.lower()
+                    if not any(path.endswith(e) for e in SKIP_EXTENSIONS):
+                        links.add(norm)
+            except ValueError:
+                continue
         return found, links
     except KeyboardInterrupt:
         raise

@@ -144,18 +144,29 @@ check_internet
 
 log "INFO: suricataupdate start..."
 
+stopped=()
+restore_stopped() {
+    for stopped_service in "${stopped[@]}"; do
+        systemctl start "$stopped_service" || log "WARNING: cannot restart $stopped_service -alert"
+    done
+}
 for service in suricata evebox; do
+    was_active=0
+    systemctl is-active --quiet "$service" && was_active=1
     if ! systemctl stop "$service"; then
+        restore_stopped
         log "ERROR: cannot stop $service -abort"
         exit 1
     fi
+    (( was_active )) && stopped+=("$service")
     service_state=$(systemctl show "$service" --property=ActiveState --value) || {
+        restore_stopped
         log "ERROR: cannot check $service state -abort"
         exit 1
     }
     case "$service_state" in
         inactive|failed) ;;
-        *) log "ERROR: $service is not stopped -abort"; exit 1 ;;
+        *) restore_stopped; log "ERROR: $service is not stopped -abort"; exit 1 ;;
     esac
 done
 

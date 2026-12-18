@@ -47,39 +47,6 @@ if ! flock -n 200; then
 fi
 
 # local_user detection
-install_php_hardening() (
-    local conf_dir="${1%/*}/conf.d" target staged
-    [ -d "$conf_dir" ] || return 1
-    target="$conf_dir/99-project-php-hardening.ini"
-    staged=$(mktemp -- "$target.XXXXXXXX") || return 1
-    trap 'rm -f -- "$staged"' EXIT
-    cat > "$staged" <<'PHP_HARDENING' || return 1
-expose_php = Off
-display_errors = Off
-display_startup_errors = Off
-log_errors = On
-allow_url_include = Off
-enable_dl = Off
-session.use_strict_mode = 1
-session.use_only_cookies = 1
-session.cookie_httponly = 1
-session.upload_progress.enabled = 0
-file_uploads = Off
-upload_max_filesize = 2M
-post_max_size = 8M
-max_file_uploads = 20
-PHP_HARDENING
-    [ ! -L "$target" ] || return 1
-    if [ -e "$target" ]; then
-        [ -f "$target" ] || return 1
-        if cmp -s -- "$staged" "$target" && [ "$(stat -c %a -- "$target")" = 644 ]; then
-            return 0
-        fi
-        [ -f "$target.bak" ] || cp -p -- "$target" "$target.bak" || return 1
-    fi
-    chmod 0644 -- "$staged" && mv -fT -- "$staged" "$target"
-)
-
 detect_local_user() {
     local uid_min uid_max
     local user uid best_user="" best_uid=999999
@@ -140,27 +107,6 @@ retry_cmd() {
         fi
         sleep 5
     done
-}
-
-# Download with the rules.md labels; a failed file is removed
-get_file() {
-    local source_url="$1" target_file="$2" http_code curl_status
-    http_code=$(curl -sL --retry 2 --connect-timeout 10 -w '%{http_code}' -o "$target_file" "$source_url")
-    curl_status=$?
-    case "$http_code" in
-        200)
-            if [ "$curl_status" -eq 0 ]; then
-                echo "$(date '+%Y-%m-%d %H:%M:%S') SAVED: $(basename "$target_file")"
-                return 0
-            fi
-            echo "$(date '+%Y-%m-%d %H:%M:%S') PARTIAL: $source_url" ;;
-        000) echo "$(date '+%Y-%m-%d %H:%M:%S') TIMEOUT: $source_url" ;;
-        5*) echo "$(date '+%Y-%m-%d %H:%M:%S') BUSY: $http_code $source_url" ;;
-        404|410) echo "$(date '+%Y-%m-%d %H:%M:%S') BROKEN: $http_code $source_url" ;;
-        *) echo "$(date '+%Y-%m-%d %H:%M:%S') HTTP_ERROR: $http_code $source_url" ;;
-    esac
-    rm -f "$target_file"
-    return 1
 }
 
 # check ipv4 interfaces
@@ -288,6 +234,64 @@ if ! echo "$output" | grep -q "virtualbox-7"; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: VirtualBox 7 not installed -abort" >&2
     exit 1
 fi
+
+# ------------------------------------------------------------------------------
+# FUNCTIONS
+# ------------------------------------------------------------------------------
+
+install_php_hardening() (
+    local conf_dir="${1%/*}/conf.d" target staged
+    [ -d "$conf_dir" ] || return 1
+    target="$conf_dir/99-project-php-hardening.ini"
+    staged=$(mktemp -- "$target.XXXXXXXX") || return 1
+    trap 'rm -f -- "$staged"' EXIT
+    cat > "$staged" <<'PHP_HARDENING' || return 1
+expose_php = Off
+display_errors = Off
+display_startup_errors = Off
+log_errors = On
+allow_url_include = Off
+enable_dl = Off
+session.use_strict_mode = 1
+session.use_only_cookies = 1
+session.cookie_httponly = 1
+session.upload_progress.enabled = 0
+file_uploads = Off
+upload_max_filesize = 2M
+post_max_size = 8M
+max_file_uploads = 20
+PHP_HARDENING
+    [ ! -L "$target" ] || return 1
+    if [ -e "$target" ]; then
+        [ -f "$target" ] || return 1
+        if cmp -s -- "$staged" "$target" && [ "$(stat -c %a -- "$target")" = 644 ]; then
+            return 0
+        fi
+        [ -f "$target.bak" ] || cp -p -- "$target" "$target.bak" || return 1
+    fi
+    chmod 0644 -- "$staged" && mv -fT -- "$staged" "$target"
+)
+
+# Download a file and log the result; a failed file is removed
+get_file() {
+    local source_url="$1" target_file="$2" http_code curl_status
+    http_code=$(curl -sL --retry 2 --connect-timeout 10 -w '%{http_code}' -o "$target_file" "$source_url")
+    curl_status=$?
+    case "$http_code" in
+        200)
+            if [ "$curl_status" -eq 0 ]; then
+                echo "$(date '+%Y-%m-%d %H:%M:%S') SAVED: $(basename "$target_file")"
+                return 0
+            fi
+            echo "$(date '+%Y-%m-%d %H:%M:%S') PARTIAL: $source_url" ;;
+        000) echo "$(date '+%Y-%m-%d %H:%M:%S') TIMEOUT: $source_url" ;;
+        5*) echo "$(date '+%Y-%m-%d %H:%M:%S') BUSY: $http_code $source_url" ;;
+        404|410) echo "$(date '+%Y-%m-%d %H:%M:%S') BROKEN: $http_code $source_url" ;;
+        *) echo "$(date '+%Y-%m-%d %H:%M:%S') HTTP_ERROR: $http_code $source_url" ;;
+    esac
+    rm -f "$target_file"
+    return 1
+}
 
 # ------------------------------------------------------------------------------
 # PHPVBOX

@@ -72,6 +72,7 @@ elif [ -n "${NEMO_SCRIPT_SELECTED_FILE_PATHS:-}" ]; then
 elif [ $# -eq 1 ]; then
     # Called from command line with argument
     original_file="$1"
+    [[ "$original_file" == -* ]] && original_file="./$original_file"
 else
     # No file provided, ask user to select
     original_file=$(zenity --file-selection \
@@ -180,7 +181,7 @@ echo "100" ; echo "# Complete!"
 progress_pid=$!
 
 # Calculate actual hash of the file
-actual_hash=$(md5sum "$original_file" | awk '{print $1}')
+actual_hash=$(md5sum < "$original_file" | awk '{print $1}')
 
 # Kill progress dialog
 kill $progress_pid 2>/dev/null

@@ -22,7 +22,7 @@ Replace "project_name" with the name of the project folder.
 import requests
 import os
 import tempfile
-from urllib.parse import urlparse
+from urllib.parse import urlparse, quote, unquote
 import sys
 
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
@@ -47,6 +47,14 @@ def sanitize_output_dir(path):
     parts = [sanitize_path_component(p) for p in path.split("/") if p and
              p != ".."]
     return os.path.join(*parts) if parts else "."
+
+
+def decode_component(part):
+    """Decode a URL path component for local use, unless that makes it unsafe."""
+    decoded = unquote(part)
+    if "/" in decoded or "\0" in decoded or decoded in (".", ".."):
+        return part
+    return decoded
 
 
 def fetch_all_pages(url):
@@ -97,7 +105,8 @@ def download_folder_from_github(repo_owner, repo_name, folder_path, output_dir,
                       f"{item['name']!r} -alert")
                 ok = False
                 continue
-            subfolder_path = folder_path + '/' + item["name"]
+            subfolder_path = "/".join(
+                p for p in (folder_path, quote(item["name"], safe="")) if p)
             subfolder_output_dir = os.path.join(output_dir, safe_name)
             ok = download_folder_from_github(repo_owner, repo_name,
                                              subfolder_path,
@@ -178,10 +187,12 @@ if __name__ == "__main__":
         else:
             branch = path_parts[3]
             folder_path = "/".join(path_parts[4:])
-            output_dir = sanitize_output_dir(folder_path)
+            output_dir = sanitize_output_dir(
+                "/".join(decode_component(p) for p in folder_path.split("/")))
     else:
         folder_path = "/".join(path_parts[2:])
-        output_dir = sanitize_output_dir(folder_path)
+        output_dir = sanitize_output_dir(
+            "/".join(decode_component(p) for p in folder_path.split("/")))
     print(f"""
           Owner: {repo_owner}
           Repository: {repo_name}

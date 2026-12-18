@@ -460,7 +460,7 @@ update_apply() {
         owner="${update_files[i+3]}"
         if [[ "$mode" == d* ]]; then
             install -d -m "${mode#d}" -o "${owner%:*}" -g "${owner#*:}" -- "$target" \
-                || update_error "cannot prepare directory: $target"
+                || update_error "cannot prepare directory: $(basename "$target")"
             continue
         fi
         if [ -z "$source" ]; then
@@ -911,15 +911,19 @@ ask_settings() {
 # LAN NETWORK
 # Calculate network settings after the required Python package is available
 calculate_lan_network() {
-    mapfile -t network_values < <(python3 -c '
-import ipaddress, sys
-net = ipaddress.IPv4Interface(sys.argv[1]).network
-print(net.network_address)
-print(net.netmask)
-' "$lan_cidr_answer")
-    [ "${#network_values[@]}" -eq 2 ] || abort "cannot calculate LAN network -abort"
-    serv_subnet="${network_values[0]}"
-    lan_netmask_answer="${network_values[1]}"
+    # 192.168.1.10/24 gives subnet 192.168.1.0 and netmask 255.255.255.0
+    local lan_prefix lan_mask lan_address
+    local -a lan_octets
+    [[ "$lan_cidr_answer" =~ $UH_CIDR ]] || abort "cannot calculate LAN network -abort"
+    lan_prefix="${lan_cidr_answer#*/}"
+    IFS=. read -r -a lan_octets <<< "${lan_cidr_answer%/*}"
+    lan_mask=$(( (0xFFFFFFFF << (32 - lan_prefix)) & 0xFFFFFFFF ))
+    lan_address=$(( ((lan_octets[0] << 24) | (lan_octets[1] << 16)
+        | (lan_octets[2] << 8) | lan_octets[3]) & lan_mask ))
+    serv_subnet="$((lan_address >> 24 & 255)).$((lan_address >> 16 & 255))"
+    serv_subnet+=".$((lan_address >> 8 & 255)).$((lan_address & 255))"
+    lan_netmask_answer="$((lan_mask >> 24 & 255)).$((lan_mask >> 16 & 255))"
+    lan_netmask_answer+=".$((lan_mask >> 8 & 255)).$((lan_mask & 255))"
     if [ -n "${SURIDATA_SERV_SUBNET:-}" ] && [ "$SURIDATA_SERV_SUBNET" != "$serv_subnet" ]; then
         abort "requested subnet differs from configured LAN -abort"
     fi
@@ -1553,5 +1557,9 @@ case "${1:-}" in
         exit 1
         ;;
 esac
+
+# ------------------------------------------------------------------------------
+# END
+# ------------------------------------------------------------------------------
 
 log "INFO: surisetup done"
