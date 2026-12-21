@@ -57,7 +57,7 @@ if ! flock -n 200; then
 fi
 
 # dependencies
-for dep_pkg in python3 zip unzip sqlite3 iproute2 procps apache2 coreutils findutils util-linux cron diffutils grep; do
+for dep_pkg in zip unzip sqlite3 iproute2 procps apache2 coreutils findutils util-linux cron diffutils grep; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep_pkg" 2>/dev/null)" != *"ok installed"* ]]; then
         log "ERROR: dependency '$dep_pkg' is not installed -abort"
         exit 1
@@ -179,19 +179,11 @@ do_backup() {
     backup_stage=$(mktemp -d "$backup_dir/nwatchbk-stage.XXXXXX")
     trap 'rm -rf -- "$backup_stage" "$restore_tmp"' EXIT
     if [ -f "$db_file" ] && (( ! db_damaged )); then
-        if ! python3 - "$backup_stage" <<'SQLITE_BACKUP'
-import os, sqlite3, stat, sys
-stage = sys.argv[1]
-target = os.path.join(stage, 'var/www/nwatch/data/nwatch.db')
-os.makedirs(os.path.dirname(target), exist_ok=True)
-with sqlite3.connect('file:/var/www/nwatch/data/nwatch.db?mode=ro', uri=True, timeout=30) as source:
-    with sqlite3.connect(target) as destination:
-        source.backup(destination)
-original = os.stat('/var/www/nwatch/data/nwatch.db')
-os.chmod(target, stat.S_IMODE(original.st_mode))
-os.chown(target, original.st_uid, original.st_gid)
-SQLITE_BACKUP
-        then
+        snapshot="$backup_stage/var/www/nwatch/data/nwatch.db"
+        if ! mkdir -p -- "${snapshot%/*}" \
+            || ! sqlite3 -readonly -bail -cmd '.timeout 30000' "$db_file" ".backup '$snapshot'" \
+            || ! chmod --reference="$db_file" -- "$snapshot" \
+            || ! chown --reference="$db_file" -- "$snapshot"; then
             log "ERROR: cannot snapshot nwatch.db -abort"
             exit 1
         fi

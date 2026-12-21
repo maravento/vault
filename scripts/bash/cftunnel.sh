@@ -324,7 +324,7 @@ start_tunnel() {
     fi
 
     echo "Running: cloudflared --config ${config_file/#$USER_HOME/\~} tunnel run $tunnel_id"
-    nohup "$CLOUDFLARED_BIN" --config "$config_file" tunnel run "$tunnel_id" >> "$log_file" 2>&1 &
+    nohup "$CLOUDFLARED_BIN" --config "$config_file" tunnel run "$tunnel_id" >> "$log_file" 2>&1 200>&- &
 
     local new_pid=$!
     echo "$new_pid" > "$pid_file"

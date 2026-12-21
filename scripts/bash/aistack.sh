@@ -283,29 +283,15 @@ detect_native_components() {
     NATIVE_PORTAINER=false
     NATIVE_FAILED=()
 
-    local tcp_listeners=""
-    if ! command -v python3 &>/dev/null; then
-        warn "python3 missing; cannot check ports -alert"
-    elif ! tcp_listeners=$(python3 - <<'PY'
-import subprocess
-import sys
-
-try:
-    result = subprocess.run(
-        ["ss", "-lnt"],
-        capture_output=True,
-        text=True,
-    )
-except OSError:
-    sys.exit(1)
-if result.returncode != 0 or result.stderr.strip():
-    sys.exit(1)
-sys.stdout.write(result.stdout)
-PY
-    ); then
+    # ss exits 0 on some failures, so any diagnostic also means the check failed
+    local tcp_listeners="" ss_err
+    ss_err=$(mktemp 2>/dev/null) || ss_err=""
+    if [ -z "$ss_err" ] || ! tcp_listeners=$(ss -lnt 2>"$ss_err") \
+        || grep -q '[^[:space:]]' "$ss_err"; then
         warn "cannot check ports ${OPEN_WEBUI_PORT} and ${PORTAINER_PORT} -alert"
         tcp_listeners=""
     fi
+    [ -z "$ss_err" ] || rm -f -- "$ss_err"
 
     # Ollama native: binary or install directory
     if command -v ollama &>/dev/null || \
@@ -2519,7 +2505,7 @@ install_all() {
     echo ""
     echo -e " ${BOLD}Optional: OpenCode CLI tool${RESET}"
     echo -e " ${DIM}OpenCode provides AI assistance in your terminal/editor${RESET}"
-    echo -e " ${DIM}To install it, select option 2 from main menu${RESET}"
+    echo -e " ${DIM}To install it, select option 5 from main menu${RESET}"
     echo ""
     echo -e " ${BOLD}Useful commands:${RESET}"
     echo -e " ${DIM}View logs: cd ${AI_BASE_DIR} && docker compose logs -f${RESET}"

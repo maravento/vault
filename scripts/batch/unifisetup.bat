@@ -259,6 +259,7 @@ call :log "INFO: Installation finished successfully"
 echo =========================================== >> "%logfile%"
 call :log "INFO: unifisetup done"
 call :log "INFO: unifisetup done" con
+pause >nul
 exit /b 0
 
 :: ===========================================

@@ -33,6 +33,38 @@ fi
 # ------------------------------------------------------------------------------
 
 # ------------------------------------------------------------------------------
+# FUNCTIONS
+# ------------------------------------------------------------------------------
+
+# Decode %XX in file:// lines; literal paths and any other % are kept.
+# LC_ALL=C makes the string operations work on bytes, not characters.
+decode_paths() {
+    local LC_ALL=C line rest out byte first=1 lines=()
+    mapfile -t lines <<< "$1"
+    for line in "${lines[@]}"; do
+        (( first )) || printf '\n'
+        first=0
+        if [[ "$line" != file://* ]]; then
+            printf '%s' "$line"
+            continue
+        fi
+        rest="${line#file://}" out=""
+        while [[ "$rest" == *%* ]]; do
+            out+="${rest%%\%*}"
+            rest="${rest#*%}"
+            if [[ "$rest" =~ ^[0-9A-Fa-f]{2} ]]; then
+                printf -v byte "\\x${rest:0:2}"
+                out+="$byte"
+                rest="${rest:2}"
+            else
+                out+="%"
+            fi
+        done
+        printf '%s' "$out$rest"
+    done
+}
+
+# ------------------------------------------------------------------------------
 # MAIN
 # ------------------------------------------------------------------------------
 
@@ -78,17 +110,7 @@ else
 fi
 
 # Decode file URIs while preserving literal paths.
-selected_paths=$(printf '%s' "$selected_paths" | python3 -c '
-import sys
-from urllib.parse import unquote_to_bytes
-
-prefix = b"file://"
-paths = sys.stdin.buffer.read().split(b"\n")
-sys.stdout.buffer.write(b"\n".join(
-    unquote_to_bytes(path[len(prefix):]) if path.startswith(prefix) else path
-    for path in paths
-))
-') || exit 1
+selected_paths=$(decode_paths "$selected_paths")
 
 # Validate that we have actual paths
 if [[ -z "$selected_paths" ]]; then

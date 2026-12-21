@@ -126,7 +126,7 @@ case "${1:-}" in
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: gdrive done"
         exit 0
     fi
-    if ! google-drive-ocamlfuse "$GD"; then
+    if ! google-drive-ocamlfuse "$GD" 200>&-; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot mount Google Drive -abort" >&2
         exit 1
     fi

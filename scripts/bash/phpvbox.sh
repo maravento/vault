@@ -357,7 +357,8 @@ if ! service vboxweb-service start; then
 fi
 
 # Creating the script
-echo '#!/bin/bash
+cat > /etc/init.d/phpvbox_port.sh <<'PHPVBOX_PORT'
+#!/bin/bash
 if pgrep -x vboxwebsrv > /dev/null; then
     echo "vboxweb OK"
   else
@@ -371,7 +372,8 @@ if pgrep -x vboxwebsrv > /dev/null; then
         echo "vboxweb failed to start"
         logger "vboxweb failed to start"
     fi
-fi' >/etc/init.d/phpvbox_port.sh
+fi
+PHPVBOX_PORT
 # execution permissions
 chmod +x /etc/init.d/phpvbox_port.sh
 

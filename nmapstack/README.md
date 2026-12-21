@@ -842,6 +842,7 @@ sudo /var/www/nwatch/tools/nwatchports.sh --list
 2026-10-28 15:35:23 INFO: updated nwatchports.sh
 2026-10-28 15:35:23 INFO: updated nwatchbk.sh
 2026-10-28 15:35:23 INFO: updated /etc/logrotate.d/nwatch
+2026-10-28 15:35:23 INFO: logrotate.d/apache2 replaced, .bak kept -fixed
 2026-10-28 15:35:23 INFO: nwatchlan start...
 2026-10-28 15:35:23 INFO: interface: eno1=UP
 2026-10-28 15:35:23 INFO: interface: eno2=UP

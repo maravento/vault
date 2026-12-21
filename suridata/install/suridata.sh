@@ -536,7 +536,18 @@ fi
 
 if (( added > 0 )); then
     log "INFO: $added new IP(s) added"
-    sort -t . -k1,1n -k2,2n -k3,3n -k4,4n -o "$out_file" "$out_file"
+    # Comments stay on top in their order; only the addresses are sorted
+    sorted_file=$(mktemp) || {
+        log "ERROR: cannot create blocklist temporary file -abort"
+        exit 1
+    }
+    if { grep '^#' "$out_file"; grep -v '^#' "$out_file" | sort -t . -k1,1n -k2,2n -k3,3n -k4,4n; } > "$sorted_file"; then
+        chmod 600 "$sorted_file"
+        mv -f "$sorted_file" "$out_file"
+    else
+        rm -f "$sorted_file"
+        log "WARNING: cannot sort $(basename "$out_file") -alert"
+    fi
 fi
 
 apply_blocklist

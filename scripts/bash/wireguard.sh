@@ -396,6 +396,15 @@ uninstall_wireguard() {
                 return 1
         fi
 
+        # Remove what the server install added outside /etc/wireguard
+        if ! rm -f /etc/sysctl.d/99-wireguard.conf; then
+                echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot remove 99-wireguard.conf -abort" >&2
+                return 1
+        fi
+        if command -v ufw &>/dev/null && ! ufw delete allow 51820/udp; then
+                echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: cannot close 51820/udp, remove it by hand -alert"
+        fi
+
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: WireGuard has been successfully uninstalled"
     else
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: WireGuard is not installed -skip"

@@ -198,24 +198,17 @@ check_password_exists() {
     fi
 }
 
+# ss exits 0 on some failures, so any diagnostic also means the check failed
 vnc_listeners() {
-    command -v python3 &>/dev/null || return 1
-    python3 - tcp "$vnc_port" <<'PY'
-import subprocess
-import sys
-
-try:
-    result = subprocess.run(
-        ["ss", "-lnH", f"--{sys.argv[1]}", f"sport = :{sys.argv[2]}"],
-        capture_output=True,
-        text=True,
-    )
-except OSError:
-    sys.exit(1)
-if result.returncode != 0 or result.stderr.strip():
-    sys.exit(1)
-sys.stdout.write(result.stdout)
-PY
+    local ss_err ss_out
+    ss_err=$(mktemp 2>/dev/null) || return 1
+    if ! ss_out=$(ss -lnH --tcp "sport = :$vnc_port" 2>"$ss_err") \
+        || grep -q '[^[:space:]]' "$ss_err"; then
+        rm -f -- "$ss_err"
+        return 1
+    fi
+    rm -f -- "$ss_err"
+    printf '%s' "$ss_out"
 }
 
 verify_running() {

@@ -271,6 +271,7 @@ ssl_bump_setup() {
     if { [ ! -e "$crt" ] ||
         cp --attributes-only -p -- "$crt" "$tmp_dir/cert"; } &&
         openssl x509 -inform PEM -in "$CERT" -out "$tmp_dir/cert" &&
+        chmod 0644 -- "$tmp_dir/cert" &&
         mv -fT -- "$tmp_dir/cert" "$crt"; then
         rmdir -- "$tmp_dir"
     else

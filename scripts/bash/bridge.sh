@@ -256,10 +256,6 @@ cleanup_all_connections() {
     nmcli connection delete "$BRIDGE_NAME" 2>/dev/null || true
     ip link set dev "$BRIDGE_NAME" down 2>/dev/null || true
     ip link delete "$BRIDGE_NAME" type bridge 2>/dev/null || true
-    if [ -n "$INTERFACE" ] && [ "$INTERFACE" != "unknown" ]; then
-        ip addr flush dev "$INTERFACE" 2>/dev/null || true
-        ip link set dev "$INTERFACE" up 2>/dev/null || true
-    fi
     sleep 2
 }
 

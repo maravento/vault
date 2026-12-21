@@ -99,6 +99,10 @@ if [[ "$action" == "Unmount" ]]; then
     mount_map=()
     # Read /proc/mounts: source mountpoint fstype ...
     while read -r mount_src mount_point fs_type _; do
+        # /proc/mounts writes spaces and backslashes as octal (\040, \134)
+        printf -v mount_point '%b' "${mount_point//\\/\\0}"
+        printf -v mount_src '%b' "${mount_src//\\/\\0}"
+
         # Skip pseudo filesystems
         case "$fs_type" in
             proc|sysfs|tmpfs|devtmpfs|devpts|securityfs|cgroup|pstore|mqueue|hugetlbfs|tracefs|overlay|autofs)

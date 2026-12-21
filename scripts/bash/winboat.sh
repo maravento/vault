@@ -249,7 +249,7 @@ install_winboat() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: [2/4] Installing FreeRDP3..."
 
     # Check and remove Ubuntu repository version if installed (conflicts with Flatpak)
-    if dpkg -l | grep -q freerdp3-x11; then
+    if [ "$(dpkg-query -W -f='${db:Status-Status}' freerdp3-x11 2>/dev/null)" = installed ]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: removing Ubuntu freerdp3-x11 (conflicts)..."
         if ! apt-get purge -y freerdp3-x11; then
             echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot purge freerdp3-x11 -abort" >&2

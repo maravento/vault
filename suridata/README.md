@@ -165,8 +165,8 @@ sudo bash surisetup.sh --help   # or -h
 
 <table width="100%">
   <tr>
-    <td style="width: 50%; vertical-align: top;">Replace the example interfaces before running. The LAN network and mask come from its configured IPv4/prefix. Use <code>SURIDATA_SERVER_IP</code> to select an existing address when LAN has several. Supplied selections are validated and reused. With several candidates, a missing WAN or LAN selection is requested interactively; a single LAN candidate needs no WAN.</td>
-    <td style="width: 50%; vertical-align: top;">Sustituye las interfaces del ejemplo. La red y máscara LAN proceden de su IPv4/prefijo configurados. Utiliza <code>SURIDATA_SERVER_IP</code> para elegir una dirección existente cuando LAN tenga varias. Las selecciones proporcionadas se validan y reutilizan. Con varias candidatas, una selección WAN o LAN no proporcionada se solicita de forma interactiva; una candidata LAN única no necesita WAN.</td>
+    <td style="width: 50%; vertical-align: top;">Replace the example interfaces before running. The LAN network and mask come from its configured IPv4/prefix. Use <code>SURIDATA_SERVER_IP</code> to select an existing address when LAN has several. Supplied selections are validated and reused. With several candidates, a missing WAN or LAN selection is requested interactively; a single LAN candidate needs no WAN. Optionally, <code>SURIDATA_SERV_SUBNET</code> states the expected LAN network; the installation aborts if it differs from the configured LAN.</td>
+    <td style="width: 50%; vertical-align: top;">Sustituye las interfaces del ejemplo. La red y máscara LAN proceden de su IPv4/prefijo configurados. Utiliza <code>SURIDATA_SERVER_IP</code> para elegir una dirección existente cuando LAN tenga varias. Las selecciones proporcionadas se validan y reutilizan. Con varias candidatas, una selección WAN o LAN no proporcionada se solicita de forma interactiva; una candidata LAN única no necesita WAN. Opcionalmente, <code>SURIDATA_SERV_SUBNET</code> indica la red LAN esperada; la instalación aborta si difiere de la LAN configurada.</td>
   </tr>
 </table>
 
