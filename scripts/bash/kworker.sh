@@ -28,6 +28,7 @@ fi
 # REQUIREMENTS
 # ------------------------------------------------------------------------------
 
+# path for cron
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # awk is a command, not a package: check it before its first use

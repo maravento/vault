@@ -166,7 +166,7 @@ check_internet() {
 
 # dependencies
 net_checked=0
-for dep in fuse3 curl iproute2 libc-bin bsdutils util-linux logrotate coreutils grep; do
+for dep in fuse3 curl iproute2 libc-bin bsdutils util-linux procps logrotate coreutils grep; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         if [ "$net_checked" -eq 0 ]; then
             if ! command -v ip >/dev/null 2>&1; then
@@ -285,17 +285,13 @@ mount_start() {
             continue
         fi
 
-        (exec 200>&- 201>&-
-        sudo -u "$local_user" nohup rclone mount "$service_name:" "$service_path" \
+        # --daemon returns when the remote is mounted or has failed (60 s at most)
+        if sudo -u "$local_user" timeout 60 rclone mount "$service_name:" "$service_path" \
             --log-file "$rclone_path/rclone.log" \
             --log-level "$loglevel" \
             --vfs-cache-mode writes \
             --daemon \
-            >/dev/null 2>&1 &)
-
-        sleep 2
-
-        if is_mounted "$service_path"; then
+            >/dev/null 2>&1 200>&- 201>&- && is_mounted "$service_path"; then
             echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: $service_name mounted"
         else
             echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: $service_name may not be mounted correctly -alert"

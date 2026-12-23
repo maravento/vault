@@ -6,9 +6,20 @@
 :: for win 10/11
 
 :check_admin
-net session >nul 2>&1
+powershell -NoProfile -Command "if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 0 }; exit 1"
 if %errorlevel% neq 0 (
-    powershell -ExecutionPolicy Bypass -Command "Start-Process '%~f0' -Verb RunAs"
+    if "%~1"=="elevated" (
+        echo ERROR: Administrator privileges not obtained -abort
+        pause
+        exit /b 1
+    )
+    set "self=%~f0"
+    powershell -NoProfile -Command "Start-Process cmd.exe -Verb RunAs -ArgumentList ('/s /c {0}{0}{1}{0} elevated{0}' -f [char]34, $env:self)"
+    if errorlevel 1 (
+        echo ERROR: Elevation cancelled or failed -abort
+        pause
+        exit /b 1
+    )
     exit /b
 )
 
@@ -64,17 +75,23 @@ sc config spooler depend= RPCSS >nul 2>&1
 
 echo.
 echo Restoring service configuration...
-reg add "HKLM\SYSTEM\CurrentControlSet\Services\Spooler" /v Start /t REG_DWORD /d 2 /f >nul 2>&1
-
-echo.
-echo Deleting printer settings...
-reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows" /v Device /f >nul 2>&1
-reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows" /v LegacyDefaultPrinterMode /f >nul 2>&1
-reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows" /v UserSelectedDefault /f >nul 2>&1
+sc config spooler start= auto >nul 2>&1
+set "CONFIG_RC=%errorlevel%"
 
 echo.
 echo Starting the print spooler service...
 net start spooler >nul 2>&1
+sc query spooler | find "RUNNING" >nul 2>&1
+if errorlevel 1 (
+    echo ERROR: Could not start the print spooler service.
+    pause
+    exit /b 1
+)
+if not "%CONFIG_RC%"=="0" (
+    echo ERROR: Could not set the print spooler to start automatically.
+    pause
+    exit /b 1
+)
 
 echo.
 echo Print queue cleanup complete

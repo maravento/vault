@@ -37,9 +37,20 @@ if /i not "%~dp0"=="%tmpdir%\" (
     exit
 )
 
-net session >nul 2>&1
-if not "%errorlevel%"=="0" (
-    powershell -NoProfile -Command "Start-Process cmd -ArgumentList '/c \"%~f0\"' -Verb RunAs"
+powershell -NoProfile -Command "if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 0 }; exit 1"
+if %errorlevel% neq 0 (
+    if "%~1"=="elevated" (
+        echo ERROR: Administrator privileges not obtained -abort
+        pause
+        exit 1
+    )
+    set "self=%~f0"
+    powershell -NoProfile -Command "Start-Process cmd.exe -Verb RunAs -ArgumentList ('/s /c {0}{0}{1}{0} elevated{0}' -f [char]34, $env:self)"
+    if errorlevel 1 (
+        echo ERROR: Elevation cancelled or failed -abort
+        pause
+        exit 1
+    )
     exit
 )
 
@@ -90,9 +101,15 @@ if /i "%acctsource%"=="MicrosoftAccount" (
     exit /b 1
 )
 
-manage-bde -status %systemdrive% | find "Protection On" >nul 2>&1
-if not errorlevel 1 (
+set "bl_status="
+for /f "usebackq delims=" %%S in (`powershell -NoProfile -Command "(Get-BitLockerVolume -MountPoint $env:SystemDrive).ProtectionStatus"`) do set "bl_status=%%S"
+if "%bl_status%"=="On" (
     echo ERROR: BitLocker is enabled on %systemdrive%. Disable it before running Sysprep -abort.
+    pause
+    exit /b 1
+)
+if not "%bl_status%"=="Off" (
+    echo ERROR: Cannot read the BitLocker status of %systemdrive% -abort.
     pause
     exit /b 1
 )

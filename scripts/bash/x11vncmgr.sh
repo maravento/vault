@@ -193,8 +193,16 @@ retry_cmd() {
 }
 
 check_password_exists() {
-    if [ ! -f "$vnc_passwd" ]; then
-        x11vnc -storepasswd "$vnc_passwd"
+    if [ ! -s "$vnc_passwd" ]; then
+        if ! mkdir -p -m 700 "$(dirname "$vnc_passwd")" \
+            || ! x11vnc -storepasswd "$vnc_passwd" || [ ! -s "$vnc_passwd" ]; then
+            log "ERROR: cannot store the VNC password -abort"
+            exit 1
+        fi
+    fi
+    if ! chmod 600 "$vnc_passwd"; then
+        log "ERROR: cannot set VNC password permissions -abort"
+        exit 1
     fi
 }
 

@@ -67,8 +67,8 @@ show_info() {
 PIDFILE="/run/user/$(id -u)/scrcpy.pid"
 
 check_device() {
-    adb start-server > /dev/null 2>&1
-    if ! adb devices | grep -w "device" > /dev/null; then
+    adb start-server > /dev/null 2>&1 200>&-
+    if ! adb devices 200>&- | grep -w "device" > /dev/null; then
         show_error "No ADB device connected.\n\nPlease:\n1. Enable USB debugging on your Android device\n2. Connect the phone via USB\n3. Authorize the PC on your device"
     fi
 }

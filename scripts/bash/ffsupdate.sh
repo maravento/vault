@@ -83,6 +83,26 @@ log() {
     fi
 }
 
+# Download a file and log the result; a failed file is removed
+get_file() {
+    local source_url="$1" target_file="$2" http_code curl_status
+    http_code=$(curl -sL --connect-timeout 10 --speed-limit 1 --speed-time 60 -A "$user_agent" \
+        -w '%{http_code}' -o "$target_file" "$source_url")
+    curl_status=$?
+    case "$curl_status:$http_code" in
+        0:200)
+            log "SAVED: $(basename "$target_file")"
+            return 0 ;;
+        28:*) log "TIMEOUT: $source_url" ;;
+        *:200) log "PARTIAL: $source_url" ;;
+        *:5*) log "BUSY: $http_code $source_url" ;;
+        *:404|*:410) log "BROKEN: $http_code $source_url" ;;
+        *) log "HTTP_ERROR: $http_code $source_url" ;;
+    esac
+    rm -f "$target_file"
+    return 1
+}
+
 # Start
 log "INFO: ffsupdate start..."
 
@@ -141,7 +161,7 @@ check_internet() {
 
 # dependencies
 net_checked=0
-for dep in expect tcl-expect wget tar coreutils util-linux iproute2 libc-bin grep; do
+for dep in expect tcl-expect curl tar coreutils util-linux iproute2 libc-bin grep; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         if [ "$net_checked" -eq 0 ]; then
             if ! command -v ip >/dev/null 2>&1; then
@@ -182,23 +202,20 @@ cd "$ffs_work_dir" || {
 }
 ffsfile="$ffs_work_dir/FreeFileSync.tar.gz"
 ffsrun="$ffs_work_dir/FreeFileSync.run"
+ffspage="$ffs_work_dir/download.php"
 url="https://www.freefilesync.org/download.php"
+user_agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Ubuntu Chromium/63.0.3239.84 Chrome/63.0.3239.84 Safari/537.36"
 
 trap 'log "ERROR: FreeFileSync installation failed -abort"; exit 1' ERR INT TERM
 
-link=$(wget -q "$url" -O - | grep -Pio '/download/[^"]+Linux[^"]+gz') || true
+retry_cmd "download FreeFileSync page" get_file "$url" "$ffspage" || exit 1
+link=$(grep -Pio '/download/[^"]+Linux[^"]+gz' "$ffspage") || true
 if [ -z "$link" ]; then
     log "ERROR: download link missing; site may have changed -abort"
     exit 1
 fi
 
-if ! retry_cmd "download FreeFileSync" wget --tries=1 -qO "$ffsfile" "https://www.freefilesync.org$link" \
-    -U "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Ubuntu Chromium/63.0.3239.84 Chrome/63.0.3239.84 Safari/537.36"; then
-    log "PARTIAL: https://www.freefilesync.org$link"
-    rm -f "$ffsfile"
-    exit 1
-fi
-log "SAVED: $(basename "$ffsfile")"
+retry_cmd "download FreeFileSync" get_file "https://www.freefilesync.org$link" "$ffsfile" || exit 1
 
 if ! tar xf "$ffsfile" >/dev/null 2>&1; then
     log "ERROR: extraction failed; archive may be corrupt -abort"

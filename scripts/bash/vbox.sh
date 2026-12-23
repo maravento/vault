@@ -259,9 +259,6 @@ vboxpurge() {
     service vboxdrv stop &>/dev/null
     killall VirtualBox iprt-VBoxTscThread VBoxSVC &>/dev/null
     VBoxManage extpack uninstall "Oracle VM VirtualBox Extension Pack"
-    if ! apt-get -y autoremove --purge; then
-        purge_failed=1
-    fi
     /opt/VirtualBox/uninstall.sh &>/dev/null
     if ! apt-get -y remove --purge 'virtualbox*'; then
         purge_failed=1

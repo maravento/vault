@@ -30,40 +30,40 @@ print_interfaces() {
     local i iface_state
     echo ""
     echo "==== Available Network Interfaces ===="
-    for i in "${!IFACES[@]}"; do
-        iface_state=$(ip -br link show "${IFACES[$i]}" | awk '{print $2}')
-        printf " [%d] %s (%s)\n" "$((i+1))" "${IFACES[$i]}" "$iface_state"
-        describe_lan_ipv4 "${IFACES[$i]}"
+    for i in "${!iface_list[@]}"; do
+        iface_state=$(ip -br link show "${iface_list[$i]}" | awk '{print $2}')
+        printf " [%d] %s (%s)\n" "$((i+1))" "${iface_list[$i]}" "$iface_state"
+        describe_lan_ipv4 "${iface_list[$i]}"
     done
 }
 
 public_interface() {
     local failure_message="cannot select the WAN interface"
     local iface state
-    local -a IFACES=()
+    local -a iface_list=()
     while read -r iface state; do
         [ "$state" = UP ] || continue
         if ip -4 -o addr show dev "$iface" scope global 2>/dev/null \
             | awk '$4 != "" {found=1} END {exit !found}'; then
-            IFACES+=("$iface")
+            iface_list+=("$iface")
         fi
     done < <(list_wired_ifaces)
-    (( ${#IFACES[@]} > 0 )) || abort "no wired WAN interface with IPv4 -abort"
+    (( ${#iface_list[@]} > 0 )) || abort "no wired WAN interface with IPv4 -abort"
     while true; do
         failure_message="cannot display the network interfaces"
         print_interfaces
         failure_message="cannot read the WAN interface choice"
-        read -r -p "Select WAN Interface [1-${#IFACES[@]}]: " SEL || abort "cannot read interface selection -abort"
+        read -r -p "Select WAN Interface [1-${#iface_list[@]}]: " iface_choice || abort "cannot read interface selection -abort"
         echo ""
-        if [[ "$SEL" =~ $UH_UINT ]] \
-           && [ "${#SEL}" -le 5 ] \
-           && [ "$SEL" -ge 1 ] && [ "$SEL" -le "${#IFACES[@]}" ]; then
-            CANDIDATE="${IFACES[$((SEL-1))]}"
+        if [[ "$iface_choice" =~ $UH_UINT ]] \
+           && [ "${#iface_choice}" -le 5 ] \
+           && [ "$iface_choice" -ge 1 ] && [ "$iface_choice" -le "${#iface_list[@]}" ]; then
+            iface_candidate="${iface_list[$((iface_choice-1))]}"
             while true; do
                 failure_message="cannot read the WAN interface confirmation"
-                read -r -p "Confirm WAN (Internet) interface is '$CANDIDATE'? (y/n): " CONFIRM || abort "cannot read interface selection -abort"
-                case "$CONFIRM" in
-                    [Yy]) wan_iface="$CANDIDATE"; break 2 ;;
+                read -r -p "Confirm WAN (Internet) interface is '$iface_candidate'? (y/n): " confirm_answer || abort "cannot read interface selection -abort"
+                case "$confirm_answer" in
+                    [Yy]) wan_iface="$iface_candidate"; break 2 ;;
                     [Nn]) break ;;
                     *) info "answer y or n -retry" ;;
                 esac
@@ -78,27 +78,27 @@ public_interface() {
 local_interface() {
     local failure_message="cannot select the LAN interface"
     local iface state
-    local -a IFACES=()
+    local -a iface_list=()
     while read -r iface state; do
         [ "$state" = UP ] && [ "$iface" != "$wan_iface" ] || continue
-        IFACES+=("$iface")
+        iface_list+=("$iface")
     done < <(list_wired_ifaces)
-    (( ${#IFACES[@]} > 0 )) || abort "no remaining wired LAN interface -abort"
+    (( ${#iface_list[@]} > 0 )) || abort "no remaining wired LAN interface -abort"
     while true; do
         failure_message="cannot display the network interfaces"
         print_interfaces
         failure_message="cannot read the LAN interface choice"
-        read -r -p "Select LAN Interface [1-${#IFACES[@]}]: " SEL || abort "cannot read interface selection -abort"
+        read -r -p "Select LAN Interface [1-${#iface_list[@]}]: " iface_choice || abort "cannot read interface selection -abort"
         echo ""
-        if [[ "$SEL" =~ $UH_UINT ]] \
-           && [ "${#SEL}" -le 5 ] \
-           && [ "$SEL" -ge 1 ] && [ "$SEL" -le "${#IFACES[@]}" ]; then
-            CANDIDATE="${IFACES[$((SEL-1))]}"
+        if [[ "$iface_choice" =~ $UH_UINT ]] \
+           && [ "${#iface_choice}" -le 5 ] \
+           && [ "$iface_choice" -ge 1 ] && [ "$iface_choice" -le "${#iface_list[@]}" ]; then
+            iface_candidate="${iface_list[$((iface_choice-1))]}"
             while true; do
                 failure_message="cannot read the LAN interface choice"
-                read -r -p "Confirm LAN interface is '$CANDIDATE'? (y/n): " CONFIRM || abort "cannot read interface selection -abort"
-                case "$CONFIRM" in
-                    [Yy]) ETH1="$CANDIDATE"; break 2 ;;
+                read -r -p "Confirm LAN interface is '$iface_candidate'? (y/n): " confirm_answer || abort "cannot read interface selection -abort"
+                case "$confirm_answer" in
+                    [Yy]) lan_choice="$iface_candidate"; break 2 ;;
                     [Nn]) break ;;
                     *) info "answer y or n -retry" ;;
                 esac
@@ -107,8 +107,8 @@ local_interface() {
             info "invalid LAN interface selection -retry"
         fi
     done
-    info "LAN interface: $ETH1"
-    export LAN_IF="$ETH1"
+    info "LAN interface: $lan_choice"
+    lan_iface="$lan_choice"
 }
 
 is_interfaces() {
@@ -316,7 +316,7 @@ check_requirements() {
             || abort "nmcli unavailable for network transition -abort"
     fi
     is_interfaces
-    ip -4 -o addr show dev "$LAN_IF" scope global \
+    ip -4 -o addr show dev "$lan_iface" scope global \
         | awk '$4 != "" {found=1} END {exit !found}' \
         || abort "LAN has no global IPv4 -abort"
     if ! check_internet; then
@@ -423,7 +423,7 @@ acl_prepare() {
     done
 }
 
-# Repairs mode and owner of an existing ACL object, per Autorreparación
+# Repairs mode and owner of an existing ACL object
 acl_fix_perms() {
     local acl_path="$1" want_mode="$2" cur_mode cur_owner
     cur_mode=$(stat -c '%a' -- "$acl_path" 2>/dev/null) || {
@@ -469,7 +469,7 @@ log "INFO: gpsetup start..."
 # conflicting packages
 check_conflicts() {
     local role="$1"; shift
-    local found=()
+    local found=() dep_pkg
     for dep_pkg in "$@"; do
         if dpkg-query -W -f='${Status}' "$dep_pkg" 2>/dev/null | grep -q "ok installed"; then
             found+=("$dep_pkg")
@@ -486,10 +486,13 @@ check_conflicts() {
 
 # Unbound needs port 53 on 127.0.0.1 and the LAN address. A DNS server bound
 # to other addresses only, such as systemd-resolved, does not conflict.
+# Usage: check_dns_port <lan_ip>
 check_dns_port() {
     local dns_listeners
     dns_listeners=$(ss -H -tulnp 'sport = :53') || abort "cannot check port 53 -abort"
-    if awk '$5 ~ /^(0\.0\.0\.0|\*|127\.0\.0\.1):53$/ && !/"unbound"/ {found=1} END {exit !found}' <<< "$dns_listeners"; then
+    if awk -v lan="$1" '{address = $5; sub(/:53$/, "", address); sub(/%.*/, "", address)}
+        (address == "0.0.0.0" || address == "*" || address == "127.0.0.1" || address == lan) && !/"unbound"/ {found=1}
+        END {exit !found}' <<< "$dns_listeners"; then
         err "[1/2] port 53 in use by another DNS server"
         abort "[2/2] stop that service before installing -abort"
     fi
@@ -662,7 +665,7 @@ fi
 failure_message="cannot check the required network port"
 check_port udp 67 "DHCP server"
 failure_message="cannot check port 53"
-check_dns_port
+check_dns_port 127.0.0.1
 failure_message="cannot check overlapping packages"
 warn_overlap "dhcp" dnsmasq
 if command -v ufw &>/dev/null && ufw status 2>/dev/null | grep -q "^Status: active"; then
@@ -792,7 +795,7 @@ check_internet() {
     return 1
 }
 
-check_requirements install
+check_requirements
 
 # CHECK SO & DESKTOP
 # Check the operating system and desktop environment
@@ -803,19 +806,19 @@ failure_message="cannot install lsb-release"
 command -v lsb_release &>/dev/null || retry_cmd "install lsb-release" apt-get install -y lsb-release
 # Get the current desktop environment in lowercase
 failure_message="cannot read the desktop environment"
-DESKTOP_ENV=$(echo "${XDG_CURRENT_DESKTOP:-}" | tr '[:upper:]' '[:lower:]') || { failure_status=$?; report_failure; exit "$failure_status"; }
+desktop_env=$(echo "${XDG_CURRENT_DESKTOP:-}" | tr '[:upper:]' '[:lower:]') || { failure_status=$?; report_failure; exit "$failure_status"; }
 # Get the Ubuntu version number
 failure_message="cannot read the Ubuntu version"
-UBUNTU_VERSION=$(lsb_release -rs) || { failure_status=$?; report_failure; exit "$failure_status"; }
+os_version=$(lsb_release -rs) || { failure_status=$?; report_failure; exit "$failure_status"; }
 # Get the distribution ID
 failure_message="cannot read the distribution name"
-UBUNTU_ID=$(lsb_release -is | tr '[:upper:]' '[:lower:]') || { failure_status=$?; report_failure; exit "$failure_status"; }
-info "Desktop: $DESKTOP_ENV"
-info "OS: $UBUNTU_ID $UBUNTU_VERSION"
-if [ "$UBUNTU_ID" != "ubuntu" ]; then
-    warn "unsupported OS $UBUNTU_ID, Ubuntu only -alert"
-elif [ "$UBUNTU_VERSION" != "24.04" ] && [ "$UBUNTU_VERSION" != "26.04" ]; then
-    warn "unsupported version $UBUNTU_VERSION -alert"
+os_id=$(lsb_release -is | tr '[:upper:]' '[:lower:]') || { failure_status=$?; report_failure; exit "$failure_status"; }
+info "Desktop: $desktop_env"
+info "OS: $os_id $os_version"
+if [ "$os_id" != "ubuntu" ]; then
+    warn "unsupported OS $os_id, Ubuntu only -alert"
+elif [ "$os_version" != "24.04" ] && [ "$os_version" != "26.04" ]; then
+    warn "unsupported version $os_version -alert"
 fi
 
 log "INFO: Clearing apt package cache..."
@@ -862,7 +865,7 @@ fi
 # ------------------------------------------------------------------------------
 
 failure_message="cannot find the installer path"
-SCRIPT_PATH="$(realpath "$0")" || { failure_status=$?; report_failure; exit "$failure_status"; }
+script_path="$(realpath "$0")" || { failure_status=$?; report_failure; exit "$failure_status"; }
 failure_message="cannot find the Gateproxy working directory"
 gp_path=$(pwd)/gateproxy || { failure_status=$?; report_failure; exit "$failure_status"; }
 failure_message="cannot create ACL directories"
@@ -878,17 +881,17 @@ mkdir -p "$scr_root" &>/dev/null
 # Install the base system packages
 log "INFO: Check Dependencies..."
 
-pkgs='python3-yaml curl wget software-properties-common apt-transport-https aptitude net-tools plocate git git-gui gitk gist expect tcl-expect libnotify-bin gcc make perl bzip2 7zip rar unrar unzip zip unace cabextract arj zlib1g-dev tzdata tar coreutils dconf-editor python-is-python3 iproute2 util-linux-extra iptables kmod procps grep sed findutils cron'
+pkgs='python3-yaml curl wget software-properties-common apt-transport-https aptitude net-tools plocate git git-gui gitk gist expect tcl-expect libnotify-bin gcc make perl bzip2 7zip rar unrar unzip zip unace cabextract arj zlib1g-dev tzdata tar coreutils dconf-editor python-is-python3 iproute2 util-linux-extra iptables kmod procps psmisc grep sed findutils cron'
 failure_message="cannot collect missing package names"
-missing=$(for p in $pkgs; do [[ "$(dpkg-query -W -f='${Status}' "$p" 2>/dev/null)" == *"ok installed"* ]] || echo "$p"; done)
+missing=$(for wanted_pkg in $pkgs; do [[ "$(dpkg-query -W -f='${Status}' "$wanted_pkg" 2>/dev/null)" == *"ok installed"* ]] || echo "$wanted_pkg"; done)
 unavailable=""
-for p in $missing; do
-    apt-cache show "$p" &>/dev/null || unavailable+=" $p"
+for wanted_pkg in $missing; do
+    apt-cache show "$wanted_pkg" &>/dev/null || unavailable+=" $wanted_pkg"
 done
 
 if [ -n "$unavailable" ]; then
-    for u in $unavailable; do
-        warn "'$u' is not available in APT -alert"
+    for unavailable_pkg in $unavailable; do
+        warn "'$unavailable_pkg' is not available in APT -alert"
     done
     err "enable package repositories and retry -abort"
     exit 1
@@ -897,7 +900,7 @@ if [ -n "$missing" ]; then
     log "INFO: Waiting for apt/dpkg to finish..."
     apt_wait=0
     apt_wait_limit=60
-    while pgrep -x apt > /dev/null 2>&1 || pgrep -x apt-get > /dev/null 2>&1 || pgrep -x dpkg > /dev/null 2>&1; do
+    while lslocks -rno PATH | grep -E '^/var/(lib/(dpkg/lock(-frontend)?|apt/lists/lock)|cache/apt/archives/lock)$' > /dev/null; do
         if [ "$apt_wait" -ge "$apt_wait_limit" ]; then
             err "apt/dpkg lock not released -abort"
             exit 1
@@ -908,15 +911,7 @@ if [ -n "$missing" ]; then
         apt_wait=$((apt_wait + 1))
     done
     failure_message="cannot remove APT package lists"
-    rm -f /var/lib/apt/lists/lock
-    failure_message="cannot remove APT package cache"
-    rm -f /var/cache/apt/archives/lock
-    failure_message="cannot remove DPKG lock files"
-    rm -f /var/lib/dpkg/lock
-    failure_message="cannot remove DPKG lock files"
-    rm -f /var/lib/dpkg/lock-frontend
-    failure_message="cannot remove APT package lists"
-    rm -rf /var/lib/apt/lists/*
+    find /var/lib/apt/lists -mindepth 1 ! -path /var/lib/apt/lists/lock -delete
     failure_message="cannot configure pending DPKG packages"
     dpkg --configure -a
     failure_message="cannot update APT package lists"
@@ -971,8 +966,8 @@ ubuntu-drivers autoinstall &>/dev/null || true
 # configure
 pro config set apt_news=false || true
 failure_message="cannot find a disk device"
-DISK=$(lsblk -dno NAME,TYPE | awk '$2=="disk"{print "/dev/"$1; exit}') || { failure_status=$?; report_failure; exit "$failure_status"; }
-[ -n "$DISK" ] && hdparm -W "$DISK" &>/dev/null || true
+disk_path=$(lsblk -dno NAME,TYPE | awk '$2=="disk"{print "/dev/"$1; exit}') || { failure_status=$?; report_failure; exit "$failure_status"; }
+[ -n "$disk_path" ] && hdparm -W "$disk_path" &>/dev/null || true
 failure_message="cannot set the loopback address to 127.0.0.1"
 ifconfig lo 127.0.0.1
 #systemctl disable avahi-daemon cups-browser &> /dev/null # optional
@@ -1027,21 +1022,15 @@ retry_cmd "download project sources" python3 gitfolder.py https://github.com/mar
 echo ""
 failure_message="cannot set the server hostname"
 hostnamectl set-hostname "$HOSTNAME"
+failure_message="cannot edit Gateproxy config files"
 find "$gp_path/conf" -type f -print0 | xargs -0 -I "{}" sed -i "s:gateproxy:$HOSTNAME:g" "{}"
 # changing name user account in config files
 find "$gp_path/conf" -type f -print0 | xargs -0 -I "{}" sed -i "s:your_user:$local_user:g" "{}"
 # changing user home path in config files
 find "$gp_path/conf" -type f -print0 | xargs -0 -I "{}" sed -i "s:your_home:$local_home:g" "{}"
 
-# detect interfaces
-# print interface list
-
-# public interface
-
-# local interface
-
 failure_message="cannot apply the selected interface names"
-find "$gp_path/conf" "$gp_path/scr" -type f -print0 | xargs -0 -I "{}" sed -i "s:eth0:$wan_iface:g; s:eth1:$LAN_IF:g" "{}"
+find "$gp_path/conf" "$gp_path/scr" -type f -print0 | xargs -0 -I "{}" sed -i "s:eth0:$wan_iface:g; s:eth1:$lan_iface:g" "{}"
 
 # START
 # Display the installation introduction and system requirements
@@ -1053,14 +1042,14 @@ echo "    CPU:      4+ cores (>= 3.0 GHz)"
 echo "    NIC:      2 (WAN & LAN)"
 echo "    RAM:      4 GB cache_mem (12+ GB RAM recommended)"
 echo "    Storage:  100000 MB rock cache plus system and service files"
-echo "    SO:       Ubuntu 24.04/26.04 LTS"
+echo "    OS:       Ubuntu 24.04/26.04 LTS"
 echo ""
 echo "    For a clean system only. GateProxy replaces system files"
 echo "    (Apache, PHP, Squid, logrotate) without asking again."
 echo "    Press ENTER to continue or CTRL+C to abort"
 echo ""
 failure_message="cannot read the continue confirmation"
-read -r RES
+read -r enter_answer
 echo ""
 while true; do
     failure_message="cannot read the server IP answer"
@@ -1071,37 +1060,37 @@ while true; do
                 failure_message="cannot read the server IP answer"
                 read -r -p "Enter IP (e.g. 192.168.0.10): " input_ip
                 if [ -z "$input_ip" ]; then
-                    SERVER_IP="192.168.0.10"
-                    info "Using default IP $SERVER_IP"
+                    server_ip="192.168.0.10"
+                    info "Using default IP $server_ip"
                     break
                 fi
-                serveripNEW=$(printf '%s' "$input_ip" | { [[ "$input_ip" =~ $UH_IPV4 ]] && cat || true; })
-                if [ -z "$serveripNEW" ]; then
+                new_server_ip=$(printf '%s' "$input_ip" | { [[ "$input_ip" =~ $UH_IPV4 ]] && cat || true; })
+                if [ -z "$new_server_ip" ]; then
                     info "invalid IPv4 address -retry"
                     continue
                 fi
                 # 192.168.137.0/24 is reserved by iptables.sh for the Windows ICS block
                 # rule (see "Block Windows ICS network range"); a server IP in that
                 # range would have its own LAN traffic dropped by that rule.
-                if [[ "$serveripNEW" == 192.168.137.* ]]; then
-                    info "$serveripNEW is in ICS range 192.168.137.0/24 -retry"
+                if [[ "$new_server_ip" == 192.168.137.* ]]; then
+                    info "$new_server_ip is in ICS range 192.168.137.0/24 -retry"
                     continue
                 fi
-                SERVER_IP="$serveripNEW"
+                server_ip="$new_server_ip"
 
                 find "$gp_path/conf" -type f -print0 | while IFS= read -r -d '' file; do
                     failure_message="cannot edit $(basename "$file")"
-                    sed -i "s:192.168.0.10:$serveripNEW:g" "$file" || exit $?
+                    sed -i "s:192.168.0.10:$new_server_ip:g" "$file" || exit $?
                 done
 
-                info "You have entered IP $SERVER_IP :OK"
+                info "You have entered IP $server_ip :OK"
                 break
             done
             break
             ;;
         [Nn]*|"")
-            SERVER_IP="192.168.0.10"
-            info "Default IP: $SERVER_IP"
+            server_ip="192.168.0.10"
+            info "Default IP: $server_ip"
             break
             ;;
         *)
@@ -1109,14 +1098,16 @@ while true; do
             ;;
     esac
 done
+failure_message="cannot check port 53"
+check_dns_port "$server_ip"
 
 # PARAMETERS
 # Collect and validate the server configuration parameters
 is_ask() {
     local failure_message="cannot read server configuration answers"
     inquiry="$1"
-    iresponse="$2"
-    funcion="$3"
+    retry_message="$2"
+    ask_function="$3"
     while true; do
         failure_message="cannot read the configuration answer"
         read -r -p "$inquiry: " answer
@@ -1124,10 +1115,10 @@ is_ask() {
         [Yy]*)
             # execute command yes
             while true; do
-                if $funcion; then
+                if $ask_function; then
                     break
                 else
-                    info "$iresponse"
+                    info "$retry_message"
                 fi
             done
             break
@@ -1146,34 +1137,34 @@ is_ask() {
 }
 
 # netmask
-SERV_MASK="255.255.255.0"
-MASKNEW2="24"
+server_mask="255.255.255.0"
+mask_prefix="24"
 
-# netmask -- CIDR prefix (MASKNEW2) is derived from this, not asked
+# netmask -- CIDR prefix (mask_prefix) is derived from this, not asked
 # separately, so the two can never contradict each other.
 is_mask1() {
     local failure_message="cannot complete is mask1"
     failure_message="cannot read the network mask answer"
-    read -r -p "Enter Netmask (e.g. 255.255.255.0): " MASK1
-    if [ -z "$MASK1" ]; then
-        SERV_MASK="255.255.255.0"
-        info "Using default Netmask $SERV_MASK"
+    read -r -p "Enter Netmask (e.g. 255.255.255.0): " mask_answer
+    if [ -z "$mask_answer" ]; then
+        server_mask="255.255.255.0"
+        info "Using default Netmask $server_mask"
     else
-        SERV_MASK=$(printf '%s' "$MASK1" | { [[ "$MASK1" =~ $UH_NETMASK ]] && cat || true; })
-        if [ -z "$SERV_MASK" ]; then
-            SERV_MASK="255.255.255.0"
+        server_mask=$(printf '%s' "$mask_answer" | { [[ "$mask_answer" =~ $UH_NETMASK ]] && cat || true; })
+        if [ -z "$server_mask" ]; then
+            server_mask="255.255.255.0"
             return 1
         fi
-        info "You have entered Netmask $MASK1 :OK"
+        info "You have entered Netmask $mask_answer :OK"
     fi
-    if [[ " $UH_PREFIX " =~ [[:space:]]${SERV_MASK//./\\.}:([0-9]+)[[:space:]] ]]; then
-        MASKNEW2="${BASH_REMATCH[1]}"
+    if [[ " $UH_PREFIX " =~ [[:space:]]${server_mask//./\\.}:([0-9]+)[[:space:]] ]]; then
+        mask_prefix="${BASH_REMATCH[1]}"
     else
-        warn "mask '$SERV_MASK' invalid; /24 -fallback"
-        MASKNEW2=24
+        warn "mask '$server_mask' invalid; /24 -fallback"
+        mask_prefix=24
     fi
-    find "$gp_path/conf" -type f -print0 | xargs -0 -I "{}" sed -i "s:/24:/$MASKNEW2:g" "{}"
-    info "Subnet-Mask derived from Netmask: /$MASKNEW2"
+    find "$gp_path/conf" -type f -print0 | xargs -0 -I "{}" sed -i "s:/24:/$mask_prefix:g" "{}"
+    info "Subnet-Mask derived from Netmask: /$mask_prefix"
     return 0
 }
 
@@ -1181,15 +1172,15 @@ is_mask1() {
 is_dns1() {
     local failure_message="cannot complete is dns1"
     failure_message="cannot read the primary DNS answer"
-    read -r -p "Enter DNS1 (e.g. 1.1.1.2): " DNS1
-    if [ -z "$DNS1" ]; then
-        DNSNEW1="1.1.1.2"
-        info "Using default DNS1 $DNSNEW1"
+    read -r -p "Enter DNS1 (e.g. 1.1.1.2): " dns1_answer
+    if [ -z "$dns1_answer" ]; then
+        dns_primary="1.1.1.2"
+        info "Using default DNS1 $dns_primary"
         return 0
     fi
-    DNSNEW1=$(printf '%s' "$DNS1" | { [[ "$DNS1" =~ $UH_IPV4 ]] && cat || true; })
-    if [ "$DNSNEW1" ]; then
-        info "You have entered DNS1 $DNS1 :OK"
+    dns_primary=$(printf '%s' "$dns1_answer" | { [[ "$dns1_answer" =~ $UH_IPV4 ]] && cat || true; })
+    if [ "$dns_primary" ]; then
+        info "You have entered DNS1 $dns1_answer :OK"
         return 0
     else
         return 1
@@ -1200,15 +1191,15 @@ is_dns1() {
 is_dns2() {
     local failure_message="cannot complete is dns2"
     failure_message="cannot read the secondary DNS answer"
-    read -r -p "Enter DNS2 (e.g. 1.0.0.2): " DNS2
-    if [ -z "$DNS2" ]; then
-        DNSNEW2="1.0.0.2"
-        info "Using default DNS2 $DNSNEW2"
+    read -r -p "Enter DNS2 (e.g. 1.0.0.2): " dns2_answer
+    if [ -z "$dns2_answer" ]; then
+        dns_secondary="1.0.0.2"
+        info "Using default DNS2 $dns_secondary"
         return 0
     fi
-    DNSNEW2=$(printf '%s' "$DNS2" | { [[ "$DNS2" =~ $UH_IPV4 ]] && cat || true; })
-    if [ "$DNSNEW2" ]; then
-        info "You have entered DNS2 $DNS2 :OK"
+    dns_secondary=$(printf '%s' "$dns2_answer" | { [[ "$dns2_answer" =~ $UH_IPV4 ]] && cat || true; })
+    if [ "$dns_secondary" ]; then
+        info "You have entered DNS2 $dns2_answer :OK"
         return 0
     else
         return 1
@@ -1247,24 +1238,24 @@ is_port() {
         fi
         check_port tcp "$port_answer" Squid true || return 1
     done
-    PORTNEW="$proxy_answer"
-    INTERCEPT_PORTNEW="$intercept_answer"
-    info "Squid proxy port: $PORTNEW"
-    info "Squid intercept port: $INTERCEPT_PORTNEW"
+    squid_port="$proxy_answer"
+    squid_intercept_port="$intercept_answer"
+    info "Squid proxy port: $squid_port"
+    info "Squid intercept port: $squid_intercept_port"
 }
 
 apply_squid_ports() {
     find "$gp_path/conf" "$gp_path/scr" -type f -print0 | xargs -0 -I "{}" sed -i \
         -e 's:3128:__GATEPROXY_SQUID_PROXY_PORT__:g' \
         -e 's:3129:__GATEPROXY_SQUID_INTERCEPT_PORT__:g' \
-        -e "s:__GATEPROXY_SQUID_PROXY_PORT__:$PORTNEW:g" \
-        -e "s:__GATEPROXY_SQUID_INTERCEPT_PORT__:$INTERCEPT_PORTNEW:g" "{}"
+        -e "s:__GATEPROXY_SQUID_PROXY_PORT__:$squid_port:g" \
+        -e "s:__GATEPROXY_SQUID_INTERCEPT_PORT__:$squid_intercept_port:g" "{}"
 }
 
-DNSNEW1=1.1.1.2
-DNSNEW2=1.0.0.2
-PORTNEW=3128
-INTERCEPT_PORTNEW=3129
+dns_primary=1.1.1.2
+dns_secondary=1.0.0.2
+squid_port=3128
+squid_intercept_port=3129
 
 echo ""
 while true; do
@@ -1298,26 +1289,26 @@ Squid proxy port 3128, Squid intercept port 3129
     esac
 done
 
-check_port tcp "$PORTNEW" Squid
-check_port tcp "$INTERCEPT_PORTNEW" Squid
+check_port tcp "$squid_port" Squid
+check_port tcp "$squid_intercept_port" Squid
 
 failure_message="cannot apply Squid ports"
 apply_squid_ports
 
 failure_message="cannot calculate the server subnet"
 # Subnet = each octet of the IP AND the same octet of the mask
-SERV_SUBNET=""
-if [[ "$SERVER_IP" =~ $UH_IPV4 && "$SERV_MASK" =~ $UH_NETMASK ]]; then
-    IFS=. read -r -a server_octets <<< "$SERVER_IP"
-    IFS=. read -r -a mask_octets <<< "$SERV_MASK"
-    SERV_SUBNET="$((server_octets[0] & mask_octets[0])).$((server_octets[1] & mask_octets[1]))"
-    SERV_SUBNET+=".$((server_octets[2] & mask_octets[2])).$((server_octets[3] & mask_octets[3]))"
+server_subnet=""
+if [[ "$server_ip" =~ $UH_IPV4 && "$server_mask" =~ $UH_NETMASK ]]; then
+    IFS=. read -r -a server_octets <<< "$server_ip"
+    IFS=. read -r -a mask_octets <<< "$server_mask"
+    server_subnet="$((server_octets[0] & mask_octets[0])).$((server_octets[1] & mask_octets[1]))"
+    server_subnet+=".$((server_octets[2] & mask_octets[2])).$((server_octets[3] & mask_octets[3]))"
 fi
-[ -n "$SERV_SUBNET" ] || { failure_status=1; report_failure; exit "$failure_status"; }
-info "Localnet: $SERV_SUBNET (from Server IP and Netmask)"
+[ -n "$server_subnet" ] || { failure_status=1; report_failure; exit "$failure_status"; }
+info "Localnet: $server_subnet (from Server IP and Netmask)"
 
-if [ "$SERV_SUBNET" != "192.168.0.0" ]; then
-    find "$gp_path/conf" -type f -print0 | xargs -0 -I "{}" sed -i "s:192.168.0.0:$SERV_SUBNET:g" "{}"
+if [ "$server_subnet" != "192.168.0.0" ]; then
+    find "$gp_path/conf" -type f -print0 | xargs -0 -I "{}" sed -i "s:192.168.0.0:$server_subnet:g" "{}"
 fi
 
 apply_gateproxy_network() (
@@ -1472,10 +1463,10 @@ apply_gateproxy_network() (
         || network_error "cannot start systemd-networkd"
     netplan apply 2>&1 | tee -a "$log_file" || network_error "netplan apply failed"
 
-    log "INFO: Waiting for $LAN_IF at $SERVER_IP..."
+    log "INFO: Waiting for $lan_iface at $server_ip..."
     while [ "$attempt" -lt 30 ]; do
-        if ip -4 -o addr show dev "$LAN_IF" scope global \
-            | awk -v expected="$SERVER_IP/$MASKNEW2" \
+        if ip -4 -o addr show dev "$lan_iface" scope global \
+            | awk -v expected="$server_ip/$mask_prefix" \
                 '$4 == expected {found=1} END {exit !found}' \
             && ip -4 -o addr show dev "$wan_iface" scope global \
                 | awk '$4 != "" {found=1} END {exit !found}'; then
@@ -1486,11 +1477,11 @@ apply_gateproxy_network() (
         attempt=$((attempt + 1))
     done
     if ! "$ready"; then
-        err "[1/2] WAN $wan_iface; LAN $LAN_IF"
+        err "[1/2] WAN $wan_iface; LAN $lan_iface"
         network_error "[2/2] IPv4 setup incomplete; check Netplan"
     fi
     validate_network_interfaces after
-    check_static_lan "$LAN_IF" "$SERVER_IP"
+    check_static_lan "$lan_iface" "$server_ip"
     check_internet || network_error "no internet connection"
     systemctl is-active --quiet systemd-networkd.service \
         || network_error "systemd-networkd is not active"
@@ -1502,8 +1493,8 @@ apply_gateproxy_network() (
 
 validate_network_interfaces() {
     local phase="${1:-before}" iface state
-    [ "$wan_iface" != "$LAN_IF" ] || abort "WAN and LAN must differ -abort"
-    for iface in "$wan_iface" "$LAN_IF"; do
+    [ "$wan_iface" != "$lan_iface" ] || abort "WAN and LAN must differ -abort"
+    for iface in "$wan_iface" "$lan_iface"; do
         [ ! -d "/sys/class/net/$iface/wireless" ] || abort "wired interfaces are required -abort"
         state=$(ip -br link show "$iface" 2>/dev/null | awk '{print $2}')
         [ "$state" = UP ] || abort "interface '$iface' is not UP -abort"
@@ -1512,8 +1503,8 @@ validate_network_interfaces() {
         | awk '$4 != "" {found=1} END {exit !found}' \
         || abort "WAN has no global IPv4 -abort"
     if [ "$phase" = after ]; then
-        ip -4 -o addr show dev "$LAN_IF" scope global 2>/dev/null \
-            | awk -v expected="$SERVER_IP/$MASKNEW2" '$4 == expected {found=1} END {exit !found}' \
+        ip -4 -o addr show dev "$lan_iface" scope global 2>/dev/null \
+            | awk -v expected="$server_ip/$mask_prefix" '$4 == expected {found=1} END {exit !found}' \
             || abort "LAN IPv4 or prefix differs from configuration -abort"
     fi
 }
@@ -1568,14 +1559,14 @@ if ! apply_gateproxy_network; then
     exit 1
 fi
 write_gateproxy_env
-info "Network OK: $LAN_IF has $SERVER_IP"
+info "Network OK: $lan_iface has $server_ip"
 
-failure_message="cannot remove extra IPs from $LAN_IF"
-ip -4 -o addr show dev "$LAN_IF" scope global | awk '{print $4}' | while read -r extra_addr; do
-    if [ "${extra_addr%%/*}" != "$SERVER_IP" ]; then
+failure_message="cannot remove extra IPs from $lan_iface"
+ip -4 -o addr show dev "$lan_iface" scope global | awk '{print $4}' | while read -r extra_addr; do
+    if [ "${extra_addr%%/*}" != "$server_ip" ]; then
         failure_message="cannot read the network interface addresses"
-        ip addr del "$extra_addr" dev "$LAN_IF" 2>/dev/null \
-            && warn "removed $extra_addr from $LAN_IF -alert"
+        ip addr del "$extra_addr" dev "$lan_iface" 2>/dev/null \
+            && warn "removed $extra_addr from $lan_iface -alert"
     fi
 done
 
@@ -1583,11 +1574,11 @@ done
 # Configure the local Avahi daemon
 avahi_conf="/etc/avahi/avahi-daemon.conf"
 if command -v avahi-daemon &>/dev/null && [ -f "$avahi_conf" ]; then
-    log "INFO: Restricting avahi-daemon to $LAN_IF..."
+    log "INFO: Restricting avahi-daemon to $lan_iface..."
     failure_message="cannot edit avahi-daemon.conf"
     sed -i "s/^use-ipv6=yes/use-ipv6=no/" "$avahi_conf"
     failure_message="cannot edit avahi-daemon.conf"
-    sed -i "s/^#allow-interfaces=.*/allow-interfaces=$LAN_IF/" "$avahi_conf"
+    sed -i "s/^#allow-interfaces=.*/allow-interfaces=$lan_iface/" "$avahi_conf"
     systemctl restart avahi-daemon &>/dev/null || warn "avahi-daemon restart failed -alert"
 fi
 
@@ -1700,6 +1691,7 @@ retry_cmd "install packages" apt install -y mailutils || { report_failure; exit 
 # Install the server font packages
 failure_message="cannot install packages with apt"
 retry_cmd "install packages" apt install -y fonts-lato fonts-liberation fonts-dejavu || { report_failure; exit 1; }
+failure_message="cannot accept the Microsoft fonts license"
 echo ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true | debconf-set-selections
 failure_message="cannot install packages with apt"
 retry_cmd "install packages" apt install -y ttf-mscorefonts-installer fontconfig || { report_failure; exit 1; }
@@ -1720,16 +1712,16 @@ if grep -qFw "$HOSTNAME" /etc/hosts 2>/dev/null; then
     info "$HOSTNAME already resolves in /etc/hosts -skip"
 elif grep -q "^127\.0\.1\.1" /etc/hosts; then
     failure_message="cannot edit hosts"
-    sed -i "/^127\.0\.1\.1/a $SERVER_IP\t$HOSTNAME" /etc/hosts
+    sed -i "/^127\.0\.1\.1/a $server_ip\t$HOSTNAME" /etc/hosts
 else
     info "/etc/hosts missing 127.0.1.1, appending hostname entry"
     failure_message="cannot write hosts"
-    printf '%s\t%s\n' "$SERVER_IP" "$HOSTNAME" >> /etc/hosts
+    printf '%s\t%s\n' "$server_ip" "$HOSTNAME" >> /etc/hosts
 fi
 failure_message="cannot edit hosts"
 sed -i '/^\s*\(fe00::\|ff00::\|ff02::\)/ s/^/#/' /etc/hosts
 failure_message="cannot write hosts"
-grep -q "ipv6.msftncsi.com" /etc/hosts || echo "$SERVER_IP ipv6.msftncsi.com ipv6.msftconnecttest.com" | tee -a /etc/hosts >/dev/null
+grep -q "ipv6.msftncsi.com" /etc/hosts || echo "$server_ip ipv6.msftncsi.com ipv6.msftconnecttest.com" | tee -a /etc/hosts >/dev/null
 
 # PHP
 failure_message="cannot install packages with apt"
@@ -1772,35 +1764,35 @@ PHP_HARDENING
 if command -v php &>/dev/null; then
     failure_message="cannot read the PHP version"
     # First line of php -v: "PHP 8.3.6 (cli) ..."; keep major.minor
-    PHP_VERSION=$(php -v 2>/dev/null) || { failure_status=$?; report_failure; exit "$failure_status"; }
-    PHP_VERSION="${PHP_VERSION%%$'\n'*}"
-    PHP_VERSION="${PHP_VERSION#PHP }"
-    PHP_VERSION="${PHP_VERSION%%-*}"
-    PHP_VERSION=$(cut -d. -f1-2 <<< "${PHP_VERSION%% *}")
-    if [[ ! "$PHP_VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
-        abort "cannot read php version: '$PHP_VERSION' -abort"
+    php_version=$(php -v 2>/dev/null) || { failure_status=$?; report_failure; exit "$failure_status"; }
+    php_version="${php_version%%$'\n'*}"
+    php_version="${php_version#PHP }"
+    php_version="${php_version%%-*}"
+    php_version=$(cut -d. -f1-2 <<< "${php_version%% *}")
+    if [[ ! "$php_version" =~ ^[0-9]+\.[0-9]+$ ]]; then
+        abort "cannot read php version: '$php_version' -abort"
     fi
-    info "PHP version detected: $PHP_VERSION"
+    info "PHP version detected: $php_version"
 else
     err "PHP not installed -abort"
     exit 1
 fi
 
 # Ensure php.ini exists for Apache
-if [ ! -f /etc/php/$PHP_VERSION/apache2/php.ini ]; then
-    if [ -f /etc/php/$PHP_VERSION/cli/php.ini ]; then
+if [ ! -f /etc/php/$php_version/apache2/php.ini ]; then
+    if [ -f /etc/php/$php_version/cli/php.ini ]; then
         failure_message="cannot create the Apache PHP directory"
-        mkdir -p /etc/php/$PHP_VERSION/apache2
+        mkdir -p /etc/php/$php_version/apache2
         failure_message="cannot copy Apache php.ini"
-        cp /etc/php/$PHP_VERSION/cli/php.ini /etc/php/$PHP_VERSION/apache2/php.ini
-        info "php.ini copied to /etc/php/$PHP_VERSION/apache2/"
+        cp /etc/php/$php_version/cli/php.ini /etc/php/$php_version/apache2/php.ini
+        info "php.ini copied to /etc/php/$php_version/apache2/"
     else
         err "php.ini not found -abort"
         exit 1
     fi
 fi
 
-cp -f /etc/php/$PHP_VERSION/apache2/php.ini{,.bak} &>/dev/null || true
+cp -f /etc/php/$php_version/apache2/php.ini{,.bak} &>/dev/null || true
 failure_message="cannot edit Apache php.ini"
 sed -i \
   -e 's/^\s*;*\s*max_execution_time\s*=.*/max_execution_time = 120/' \
@@ -1811,8 +1803,8 @@ sed -i \
   -e 's/^\s*;*\s*realpath_cache_size\s*=.*/realpath_cache_size = 16M/' \
   -e 's/^\s*;*\s*allow_url_fopen\s*=.*/allow_url_fopen = Off/' \
   -e 's/^\s*;*\s*session.cookie_samesite\s*=.*/session.cookie_samesite = Strict/' \
-  /etc/php/$PHP_VERSION/apache2/php.ini
-install_php_hardening "/etc/php/$PHP_VERSION/apache2/php.ini" || { failure_status=$?; report_failure; exit "$failure_status"; }
+  /etc/php/$php_version/apache2/php.ini
+install_php_hardening "/etc/php/$php_version/apache2/php.ini" || { failure_status=$?; report_failure; exit "$failure_status"; }
 
 # HTTP SERVER SECTION
 # apache2
@@ -1841,7 +1833,7 @@ sed -i \
 # Enable modules
 a2dismod -q mpm_event || true
 a2enmod -q mpm_prefork || true
-a2enmod -q "php${PHP_VERSION}" || true
+a2enmod -q "php${php_version}" || true
 a2enmod -q headers mime rewrite || true
 
 # PROXY SECTION
@@ -1862,15 +1854,11 @@ retry_cmd "install packages" apt install -y squid-openssl squid-langpack squid-c
 # ACLs SECTION
 acl_mac_path="$acl_root"
 acl_squid_path="/etc/squid/acl"
-# Only Squid lists missing in $acl_squid_path are copied from the repo template
-# -- never overwrite one that already exists, since it may hold real data from
-# a previous install or edited by hand. mac-*.txt is created empty below when
-# missing (pydhcp's own pysetup.sh also seeds it).
+# Copy the Squid lists from the repo template; /etc/squid was removed above.
+# mac-*.txt is created empty below when missing (pydhcp's own pysetup.sh also
+# seeds it).
 while IFS= read -r -d '' acl_src; do
-    case "$acl_src" in
-        "$gp_path"/conf/squid/acl/*) acl_dest="$acl_squid_path/${acl_src##*/}" ;;
-        *) acl_dest="$acl_root/${acl_src##*/}" ;;
-    esac
+    acl_dest="$acl_squid_path/${acl_src##*/}"
     if [ ! -f "$acl_dest" ]; then
         failure_message="cannot create the ACL destination directory"
         mkdir -p "$(dirname "$acl_dest")"
@@ -1978,6 +1966,7 @@ log "SAVED: setup-repos.sh"
 download_url=""
 failure_message="cannot set permissions on setup-repos.sh"
 chmod +x setup-repos.sh
+failure_message="cannot run setup-repos.sh"
 echo "y" | ./setup-repos.sh
 failure_message="cannot update system packages"
 upgrade
@@ -2018,11 +2007,11 @@ if (cd "$gp_path" && retry_cmd "clone project sources" git clone https://github.
         if [ -f pmsetup.sh ]; then
             failure_message="cannot set permissions on pmsetup.sh"
             chmod +x pmsetup.sh
-            if ! PROXYMON_LAN="$LAN_IF" PROXYMON_SERVER_IP="$SERVER_IP" \
-                PROXYMON_BANDATA_DNS="$SERVER_IP" \
+            if ! PROXYMON_LAN="$lan_iface" PROXYMON_SERVER_IP="$server_ip" \
+                PROXYMON_BANDATA_DNS="$server_ip" \
                 PROXYMON_CONFIRM_CONFIG_CHANGES=yes \
-                PROXYMON_SQUID_MGR_PORT="${PORTNEW:-3128}" \
-                PROXYMON_SQUID_INTERCEPT_PORT="$INTERCEPT_PORTNEW" ./pmsetup.sh --install; then
+                PROXYMON_SQUID_MGR_PORT="${squid_port:-3128}" \
+                PROXYMON_SQUID_INTERCEPT_PORT="$squid_intercept_port" ./pmsetup.sh --install; then
                 warn "pmsetup.sh install failed -alert"
             fi
         else
@@ -2048,18 +2037,25 @@ if (cd "$gp_path" && retry_cmd "clone project sources" git clone https://github.
     if [ -d "$pydhcp_path" ]; then
         if cd "$pydhcp_path"; then
             failure_message="cannot create the pydhcp answer script"
-            PYDHCP_EXPECT=$(mktemp) || { failure_status=$?; report_failure; exit "$failure_status"; }
+            pydhcp_expect=$(mktemp) || { failure_status=$?; report_failure; exit "$failure_status"; }
             failure_message="cannot write the pydhcp answer script"
-            cat > "$PYDHCP_EXPECT" <<EOF
-spawn env PYDHCP_LAN_IFACE=$LAN_IF PYDHCP_SERVER_IP=$SERVER_IP bash pysetup.sh --install
-expect "Enter pool start"
+            cat > "$pydhcp_expect" <<EOF
+set timeout -1
+spawn env PYDHCP_LAN_IFACE=$lan_iface PYDHCP_SERVER_IP=$server_ip bash pysetup.sh --install
+expect {
+    "Continue with Unbound and PyDHCP configuration?" {
+        send "y\r"
+        exp_continue
+    }
+    "Enter pool start" {}
+}
 send "\r"
 expect "Enter pool end"
 send "\r"
 expect "Enter DNS1"
-send "$DNSNEW1\r"
+send "$dns_primary\r"
 expect "Enter DNS2"
-send "$DNSNEW2\r"
+send "$dns_secondary\r"
 expect "Enter local domain"
 send "\r"
 expect "DHCP pool lease cleanup interval"
@@ -2076,9 +2072,9 @@ expect {
 catch wait result
 exit [lindex \$result 3]
 EOF
-            expect -f "$PYDHCP_EXPECT" || warn "pydhcp install failed -alert"
+            expect -f "$pydhcp_expect" || warn "pydhcp install failed -alert"
             failure_message="cannot remove the pydhcp answer script"
-            rm -f "$PYDHCP_EXPECT"
+            rm -f "$pydhcp_expect"
             dump_module_log "$pydhcp_path/pysetup.log" "pydhcp"
 
             failure_message="cannot enter the Gateproxy directory"
@@ -2209,7 +2205,7 @@ if retry_cmd "download project sources" python3 gitfolder.py https://github.com/
         chmod +x "$suridata_path/surisetup.sh"
         failure_message="cannot install suridata"
         if ! (cd "$suridata_path" && SURIDATA_WAN_IFACE="$wan_iface" \
-            SURIDATA_LAN_IFACE="$LAN_IF" SURIDATA_SERVER_IP="$SERVER_IP" \
+            SURIDATA_LAN_IFACE="$lan_iface" SURIDATA_SERVER_IP="$server_ip" \
             ./surisetup.sh --install); then
             warn "surisetup.sh install failed -alert"
         fi
@@ -2282,7 +2278,7 @@ with SHARED folder, Recycle Bin and Audit (y/n)" answer
 
             if [ -d "$smbstack_path" ]; then
                 if cd "$smbstack_path"; then
-                    if ! SMBSTACK_IFACE="$LAN_IF" bash smbsetup.sh --install; then
+                    if ! SMBSTACK_IFACE="$lan_iface" bash smbsetup.sh --install; then
                         warn "smbsetup.sh --install failed -alert"
                     fi
                     dump_module_log "$smbstack_path/smbsetup.log" "smbstack"
@@ -2324,18 +2320,18 @@ upgrade
 # self-hosted / UniFi OS Server first, use unifisetup.sh:
 # https://raw.githubusercontent.com/maravento/vault/refs/heads/master/scripts/bash/unifisetup.sh
 echo ""
-UNIFI_DETECTED_TYPE=""
-if dpkg-query -W -f='${Version}' unifi >/dev/null 2>&1; then
-    UNIFI_DETECTED_TYPE="classic"
+unifi_type=""
+if [ "$(dpkg-query -W -f='${db:Status-Status}' unifi 2>/dev/null)" = installed ]; then
+    unifi_type="classic"
 elif [ -f /var/lib/uosserver/server.conf ]; then
-    UNIFI_DETECTED_TYPE="unifi-os"
+    unifi_type="unifi-os"
 fi
 
-if [ -n "$UNIFI_DETECTED_TYPE" ]; then
-    info "UniFi Network controller detected ($UNIFI_DETECTED_TYPE)"
+if [ -n "$unifi_type" ]; then
+    info "UniFi Network controller detected ($unifi_type)"
     while true; do
         failure_message="cannot read the UHM installation answer"
-        read -r -p "UniFi detected ($UNIFI_DETECTED_TYPE).
+        read -r -p "UniFi detected ($unifi_type).
 Do you want to install UniFi Host Manager (UHM)? (y/n) " answer
 
         case "$answer" in
@@ -2347,7 +2343,7 @@ Do you want to install UniFi Host Manager (UHM)? (y/n) " answer
                 if [ -d "$uhm_path" ]; then
                     if cd "$uhm_path"; then
                         log "INFO: Launching uhm installer (interactive)..."
-                        if ! UHM_LAN_IFACE="$LAN_IF" UHM_SERVER_IP="$SERVER_IP" bash uhmsetup.sh; then
+                        if ! UHM_LAN_IFACE="$lan_iface" UHM_SERVER_IP="$server_ip" bash uhmsetup.sh; then
                             warn "uhmsetup.sh failed -alert"
                         fi
                         dump_module_log "$uhm_path/uhmsetup.log" "uhm"
@@ -2442,6 +2438,7 @@ fi
 
 # Blackweb
 if (cd "$gp_path" && retry_cmd "download blackweb archive" get_acl https://raw.githubusercontent.com/maravento/blackweb/master/blackweb.tar.gz blackweb.tar.gz && [ -f blackweb.tar.gz ]); then
+    failure_message="cannot extract blackweb.tar.gz"
     (cd "$gp_path" && cat blackweb.tar.gz* | tar xzf -)
     failure_message="cannot copy blackweb.txt"
     cp "$gp_path/blackweb.txt" "$acl_squid_path/blackweb.txt"
@@ -2474,8 +2471,8 @@ rm -f /etc/cron.d/gpsetup.update-disabled
 squid -k parse >>"$log_file" 2>&1 || warn "squid.conf has errors -alert"
 pac_file="/var/www/wpad/wpad.pac"
 if [ -f "$pac_file" ] && grep -q "PROXY [0-9.]*:3128;" "$pac_file"; then
-    if [ "$PORTNEW" != "3128" ]; then
-        sed -i -E "s/(PROXY [0-9.]+:)3128;/\1${PORTNEW};/" "$pac_file" \
+    if [ "$squid_port" != "3128" ]; then
+        sed -i -E "s/(PROXY [0-9.]+:)3128;/\1${squid_port};/" "$pac_file" \
             || warn "cannot set Squid port in wpad.pac -alert"
     fi
 fi
@@ -2495,6 +2492,7 @@ for url in "${scripts[@]}"; do
         log "SAVED: $fname"
     else
         log "PARTIAL: $url"
+        rm -f -- "$gp_path/scr/$fname"
     fi
 done
 
@@ -2645,12 +2643,8 @@ until htpasswd -c /etc/apache2/.htpasswd "$local_user"; do
 done
 
 # APACHE CONFIG
-# Validate Apache configuration and set web directory permissions
+# Validate Apache configuration
 apache2ctl configtest || true
-failure_message="cannot set permissions on Apache web directories"
-chmod -R 755 /var/www/html
-failure_message="cannot set owner of Apache web directories"
-chown -R www-data:www-data /var/www/html
 apachectl -t -D DUMP_INCLUDES -S || true
 failure_message="cannot wait before the next attempt"
 sleep 1
@@ -2662,13 +2656,16 @@ log "INFO: Add Crontab Tasks..."
 failure_message="cannot update the project cron file"
 cron_d_set "systemctl daemon-reload" "@reboot root systemctl daemon-reload"
 failure_message="cannot update the project cron file"
-cron_d_set "/etc/scr/hwclock.sh" "@reboot root /etc/scr/hwclock.sh"
+[ ! -f "$scr_root/hwclock.sh" ] || \
+    cron_d_set "/etc/scr/hwclock.sh" "@reboot root /etc/scr/hwclock.sh"
 failure_message="cannot update the project cron file"
-cron_d_set "/etc/scr/blackusb.sh" "@reboot root /etc/scr/blackusb.sh --off"
+[ ! -f "$scr_root/blackusb.sh" ] || \
+    cron_d_set "/etc/scr/blackusb.sh" "@reboot root /etc/scr/blackusb.sh --off"
 failure_message="cannot update the project cron file"
 cron_d_set "/etc/scr/gpwatch.sh" "* * * * * root /etc/scr/gpwatch.sh"
 failure_message="cannot update the project cron file"
-cron_d_set "/etc/scr/cleaner.sh" "@weekly root /etc/scr/cleaner.sh"
+[ ! -f "$scr_root/cleaner.sh" ] || \
+    cron_d_set "/etc/scr/cleaner.sh" "@weekly root /etc/scr/cleaner.sh"
 failure_message="cannot wait before the next attempt"
 sleep 1
 
@@ -2686,12 +2683,14 @@ systemctl daemon-reexec &>/dev/null
 # Update initramfs (optional)
 #update-initramfs -u -k all
 # create alias "upgrade"
-failure_message="cannot update the desktop application index"
+failure_message="cannot add upgrade alias to .bashrc"
 sudo -u "$local_user" bash -c "grep -q '^alias upgrade=' '${local_home}/.bashrc' 2>/dev/null || printf '%s\n' 'alias upgrade=\"sudo apt update && sudo apt upgrade -y && sudo apt autoremove --purge -y && sudo aptitude -y safe-upgrade && sudo sync && sudo dpkg --configure -a && sudo apt install -f -y && sudo systemctl daemon-reload && sudo updatedb && sudo update-desktop-database && { if command -v snap >/dev/null 2>&1; then sudo snap refresh; fi; }\"' >> ${local_home}/.bashrc"
 failure_message="cannot add server alias to .bashrc"
 sudo -u "$local_user" bash -c "grep -q '^alias server=' '${local_home}/.bashrc' 2>/dev/null || printf '%s\n' 'alias server=\"sudo /etc/scr/serverboot.sh\"' >> ${local_home}/.bashrc"
-failure_message="cannot add cleaner alias to .bashrc"
-sudo -u "$local_user" bash -c "grep -q '^alias cleaner=' '${local_home}/.bashrc' 2>/dev/null || printf '%s\n' 'alias cleaner=\"sudo /etc/scr/cleaner.sh\"' >> ${local_home}/.bashrc"
+if [ -f "$scr_root/cleaner.sh" ]; then
+    failure_message="cannot add cleaner alias to .bashrc"
+    sudo -u "$local_user" bash -c "grep -q '^alias cleaner=' '${local_home}/.bashrc' 2>/dev/null || printf '%s\n' 'alias cleaner=\"sudo /etc/scr/cleaner.sh\"' >> ${local_home}/.bashrc"
+fi
 # IPv4 priority
 failure_message="cannot edit gai.conf"
 sed -i 's/^#\s*precedence ::ffff:0:0\/96\s\+100/precedence ::ffff:0:0\/96  100/' /etc/gai.conf
@@ -2721,7 +2720,7 @@ echo "Done. Press ENTER to Reboot"
 echo "after reboot, run:"
 echo "systemctl list-units --type service --state running,failed"
 failure_message="cannot read the continue confirmation"
-read -r RES
+read -r enter_answer
 failure_message="cannot restart the systemd manager"
 systemctl daemon-reexec
 failure_message="cannot reload systemd configuration"
@@ -2744,7 +2743,7 @@ failure_message="cannot remove the Suridata repository"
 rm -rf "$(dirname "$gp_path")/suridata"
 failure_message="cannot remove the Gateproxy repository"
 rm -rf "$gp_path"
-(sleep 2 && rm -- "$SCRIPT_PATH") &
+(sleep 2 && rm -- "$script_path") &
 
 # ------------------------------------------------------------------------------
 # END

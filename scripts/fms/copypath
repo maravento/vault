@@ -143,6 +143,11 @@ fi
 # END
 # ------------------------------------------------------------------------------
 
+# Function to show file names literally in zenity, which reads text as markup
+escape_markup() {
+    printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g'
+}
+
 # Show success notification
 if command -v zenity &>/dev/null; then
     # Truncate long paths for display
@@ -150,7 +155,7 @@ if command -v zenity &>/dev/null; then
     if [[ ${#display_paths} -gt 200 ]]; then
         display_paths="${display_paths:0:200}..."
     fi
-    zenity --info --text="Path(s) copied to clipboard:\n\n$display_paths" --timeout=2 --width=400 --title="Copy Path" 2>/dev/null || true
+    zenity --info --text="Path(s) copied to clipboard:\n\n$(escape_markup "$display_paths")" --timeout=2 --width=400 --title="Copy Path" 2>/dev/null || true
 elif command -v notify-send &>/dev/null; then
     notify-send "Copy Path" "Path(s) copied to clipboard" -t 2000
 fi

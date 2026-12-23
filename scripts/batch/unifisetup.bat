@@ -35,10 +35,21 @@ echo Log file: %logfile%
 echo ===========================================
 
 :check_admin
-net session >nul 2>&1
+powershell -NoProfile -Command "if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 0 }; exit 1"
 if %errorlevel% neq 0 (
+    if "%~1"=="elevated" (
+        echo ERROR: Administrator privileges not obtained -abort
+        pause
+        exit /b 1
+    )
     call :log "INFO: Requesting admin privileges"
-    powershell -ExecutionPolicy Bypass -Command "Start-Process '%~f0' -Verb RunAs"
+    set "self=%~f0"
+    powershell -NoProfile -Command "Start-Process cmd.exe -Verb RunAs -ArgumentList ('/s /c {0}{0}{1}{0} elevated{0}' -f [char]34, $env:self)"
+    if errorlevel 1 (
+        echo ERROR: Elevation cancelled or failed -abort
+        pause
+        exit /b 1
+    )
     exit /b
 )
 
@@ -73,6 +84,14 @@ cd /d "%installpath%" || (
     pause
     exit /b 1
 )
+
+:: Run the menu, wait for a key and exit with its code
+call :menu
+set "menu_rc=%errorlevel%"
+if "%var%"=="5" exit /b %menu_rc%
+echo Press any key to exit...
+pause >nul
+exit /b %menu_rc%
 
 :menu
 echo.
@@ -143,11 +162,40 @@ if %errorlevel% neq 0 (
     echo curl is not installed. Please install curl before continuing
     call :log "ERROR: curl not installed -abort"
     echo.
-    pause
     exit /b 1
 )
 call :log "INFO: curl found, OK to proceed"
 exit /b 0
+
+:: Download a file and report the result; a failed file is removed
+:: %1 = URL
+:: %2 = output filename
+:: returns 1 on failure, with the curl exit code in curl_error
+:get_file
+set "http_code="
+set "dl_size=0"
+if exist "%~2" del "%~2"
+curl --fail --location --connect-timeout 10 -# -o "%~2" -w "%%{http_code}" "%~1" > "%~2.code"
+set "curl_error=%errorlevel%"
+set /p http_code=<"%~2.code"
+del "%~2.code"
+if not defined http_code set "http_code=000"
+if exist "%~2" for %%A in ("%~2") do set "dl_size=%%~zA"
+if "%http_code:~0,1%"=="2" if %curl_error% equ 0 if %dl_size% neq 0 (
+    call :log "SAVED: %~2"
+    call :log "SAVED: %~2" con
+    exit /b 0
+)
+set "dl_label=HTTP_ERROR: %http_code%"
+if "%http_code:~0,1%"=="2" set "dl_label=PARTIAL:"
+if "%http_code:~0,1%"=="5" set "dl_label=BUSY: %http_code%"
+if "%http_code%"=="404" set "dl_label=BROKEN: %http_code%"
+if "%http_code%"=="410" set "dl_label=BROKEN: %http_code%"
+if %curl_error% equ 28 set "dl_label=TIMEOUT:"
+call :log "%dl_label% %~1"
+call :log "%dl_label% %~1" con
+if exist "%~2" del "%~2"
+exit /b 1
 
 :download_jre
 echo.
@@ -161,10 +209,20 @@ set "os_arch=x64_windows"
 set "vm_type=hotspot"
 
 call :log "INFO: Fetching JRE version info from: !version_latest_url!"
-for /f "delims=" %%a in ('curl -s !version_latest_url! ^| findstr /i "tag_name"') do set "version=%%a"
+set "version="
+for /f "delims=" %%a in ('curl --fail --location --connect-timeout 10 -s !version_latest_url! ^| findstr /i "tag_name"') do set "version=%%a"
 for /f "tokens=2 delims=: " %%b in ("!version!") do set "version=%%b"
 set "version=!version:jdk-=!"
 set "version=!version:~1,-2!"
+:: only digits, dots and plus signs are a valid version
+set "version_bad="
+if not defined version set "version_bad=1"
+for /f "delims=0123456789.+" %%c in ("%version%") do set "version_bad=1"
+if defined version_bad (
+    echo Error getting the latest version of JRE
+    call :log "ERROR: cannot get the latest JRE version -abort"
+    exit /b 1
+)
 echo Latest version: !version!
 call :log "INFO: JRE version detected: !version!"
 
@@ -177,14 +235,12 @@ set "msi_filename=OpenJDK!jdk_major!U-!jdk_type!_!os_arch!_!vm_type!_!file_versi
 call :log "INFO: Download URL: !download_url!"
 cd /d "%installpath%" || exit /b 1
 call :log "INFO: Downloading JRE to: %installpath%\!msi_filename!"
-curl -# -L -o "!msi_filename!" "!download_url!"
-set "curl_error=!errorlevel!"
-if !curl_error! NEQ 0 (
+call :get_file "!download_url!" "!msi_filename!"
+if errorlevel 1 (
     echo Error downloading JRE
     call :log "ERROR: JRE download failed with error !curl_error! -abort"
     exit /b 1
 )
-call :log "INFO: JRE download successful: !msi_filename!"
 echo OK
 exit /b 0
 
@@ -253,13 +309,10 @@ echo.
 echo Installation completed successfully.
 echo You MUST reboot your system for changes to take effect.
 echo.
-echo Press any key to exit...
-echo.
 call :log "INFO: Installation finished successfully"
 echo =========================================== >> "%logfile%"
 call :log "INFO: unifisetup done"
 call :log "INFO: unifisetup done" con
-pause >nul
 exit /b 0
 
 :: ===========================================
@@ -281,7 +334,13 @@ if "%product_type%"=="network" (
     call :log "INFO: Getting Network Controller versions..."
     
     REM Get all versions, sort by version number (descending)
-    powershell -Command "$versions = (Get-Content '%json_file%' | ConvertFrom-Json).downloads | Where-Object { $_.name -like '*UniFi Network Application*Windows*' } | Select-Object -ExpandProperty version -Unique | ForEach-Object { [version]$_ } | Sort-Object -Descending; $versions | ForEach-Object { $_.ToString() }" > "%installpath%\network_versions.txt"
+    powershell -Command "$versions = (Get-Content '%json_file%' | ConvertFrom-Json).downloads | Where-Object { $_.name -like '*UniFi Network Application*Windows*' } | Select-Object -ExpandProperty version -Unique | ForEach-Object { [version]$_ } | Sort-Object -Descending; $versions | ForEach-Object { $_.ToString() }" | findstr /r "^[0-9][0-9]*\.[0-9][0-9.]*$" > "%installpath%\network_versions.txt"
+    if errorlevel 1 (
+        echo No valid UniFi versions found.
+        call :log "ERROR: no valid UniFi versions found -abort"
+        del "%installpath%\network_versions.txt"
+        exit /b 1
+    )
     
     REM Get latest version (first line = highest version)
     for /f "delims=" %%v in ('type "%installpath%\network_versions.txt"') do (
@@ -574,7 +633,14 @@ if errorlevel 1 exit /b 1
 
 echo.
 echo Getting available versions of UniFi Network...
-curl -s https://download.svc.ui.com/v1/software-downloads > temp_network.json
+curl --fail --location --connect-timeout 10 -s https://download.svc.ui.com/v1/software-downloads > temp_network.json
+if errorlevel 1 (
+    echo Error getting the UniFi version list.
+    call :log "ERROR: cannot get UniFi version list -abort"
+    del temp_network.json
+    echo.
+    exit /b 1
+)
 call :log "INFO: Downloaded version info to temp_network.json"
 
 call :get_version_selection "temp_network.json" "network"
@@ -592,11 +658,10 @@ cd /d "%installpath%" || (
     call :log "ERROR: Failed to change to install directory -abort"
     exit /b 1
 )
-curl -# -L -o "UniFi-installer.exe" "!selected_url!"
-set "unifi_dl_error=!errorlevel!"
-if !unifi_dl_error! neq 0 (
+call :get_file "!selected_url!" "UniFi-installer.exe"
+if errorlevel 1 (
     echo Error downloading UniFi Network.
-    call :log "ERROR: UniFi download failed with error !unifi_dl_error! -abort"
+    call :log "ERROR: UniFi download failed with error !curl_error! -abort"
     del temp_network.json
     echo.
     exit /b 1
@@ -604,7 +669,6 @@ if !unifi_dl_error! neq 0 (
 
 del temp_network.json
 echo OK
-call :log "INFO: UniFi download successful: UniFi-installer.exe"
 
 echo.
 echo Installing UniFi Network...
@@ -878,7 +942,14 @@ for /f "tokens=*" %%I in ('PowerShell -Command "Get-Date -Format 'yyyyMMdd'"') d
 if not exist "%backupdir%" mkdir "%backupdir%"
 
 set "latest="
-for /f "delims=" %%F in ('dir /b /a-d /od "%unifidir%\%file_pattern%" 2^>nul') do set "latest=%%F"
+for /f "delims=" %%F in ('dir /b /a-d /od "%unifidir%\%file_pattern%" 2^>nul') do set "latest=%unifidir%\%%F"
+
+:: Compare the newest backup of the autobackup subfolder with the manual one
+:: and keep the most recent
+set "autofile="
+for /f "delims=" %%F in ('dir /b /a-d /od "%unifidir%\autobackup\%file_pattern%" 2^>nul') do set "autofile=%unifidir%\autobackup\%%F"
+if defined autofile if not defined latest set "latest=%autofile%"
+if defined autofile for /f "delims=" %%F in ('xcopy /l /d /y "%autofile%" "%latest%" 2^>nul ^| findstr /i /l ".unf"') do set "latest=%autofile%"
 
 if not defined latest (
     echo No backup files found for %product_name%
@@ -891,7 +962,7 @@ if not defined latest (
     exit /b 1
 )
 
-set "sourcefile=%unifidir%\%latest%"
+set "sourcefile=%latest%"
 echo Latest backup found: "%latest%"
 echo.
 

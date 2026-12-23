@@ -203,8 +203,7 @@ apt_deps=(systemd apache2 apache2-bin apache2-data apache2-doc apache2-utils lib
 
 # INTERFACE / NETWORK SELECTION
 # Virtual/loopback interfaces are never useful arp-scan targets and are
-# hidden from every selector below (both the scan-interfaces prompt and the
-# management-interface prompt).
+# hidden from the scan selector. The management selector hides only loopback.
 virtual_iface_pattern='^(lo|docker.*|br-.*|veth.*|virbr.*|tun.*|tap.*|wg.*)$'
 
 # validation - one variable per thing validated; use directly with =~
@@ -507,12 +506,12 @@ update_wait_jobs() {
 update_apply() {
     update_preflight
     update_copying=1
-    local i source target mode owner
-    for ((i=0; i<${#update_files[@]}; i+=4)); do
-        source="${update_files[i]}"
-        target="${update_files[i+1]}"
-        mode="${update_files[i+2]}"
-        owner="${update_files[i+3]}"
+    local file_index source target mode owner
+    for ((file_index=0; file_index<${#update_files[@]}; file_index+=4)); do
+        source="${update_files[file_index]}"
+        target="${update_files[file_index+1]}"
+        mode="${update_files[file_index+2]}"
+        owner="${update_files[file_index+3]}"
         if [[ "$mode" == d* ]]; then
             install -d -m "${mode#d}" -o "${owner%:*}" -g "${owner#*:}" -- "$target" \
                 || update_error "cannot prepare directory: $(basename "$target")"
@@ -601,7 +600,7 @@ update_cleanup() {
 # conflicting packages
 check_conflicts() {
     local role="$1"; shift
-    local found=()
+    local found=() dep_pkg
     for dep_pkg in "$@"; do
         if dpkg-query -W -f='${Status}' "$dep_pkg" 2>/dev/null | grep -q "ok installed"; then
             found+=("$dep_pkg")
@@ -665,8 +664,12 @@ install_deps() {
     check_ipv4_interfaces
     check_internet
     if ! retry_cmd "install packages" env DEBIAN_FRONTEND=noninteractive apt-get -qq install -y "${missing_pkgs[@]}"; then
-        for dep_pkg in "${missing_pkgs[@]}"; do log "WARNING: cannot install $dep_pkg -alert"; done
-        log "ERROR: install them with apt, then re-run -abort"
+        # name only the packages apt cannot install
+        for dep_pkg in "${missing_pkgs[@]}"; do
+            apt-get -s -qq install "$dep_pkg" >/dev/null 2>&1 \
+                || log "WARNING: cannot install $dep_pkg -alert"
+        done
+        log "ERROR: install failed; check apt output, then re-run -abort"
         exit 1
     fi
     for dep_pkg in "${missing_pkgs[@]}"; do log "INFO: installed $dep_pkg"; done
@@ -1065,16 +1068,19 @@ EOF
 }
 
 confirm_install_replacements() {
-    local existing_config answer
-    local -a existing_configs=()
-    for existing_config in /etc/apache2/ports.conf /etc/apache2/sites-available/nwatch.conf \
-        /etc/logrotate.d/apache2 /etc/logrotate.d/nwatch /etc/php/*/apache2/php.ini \
-        /etc/cron.d/nwatch; do
+    local existing_config answer apache_php_ini
+    local -a existing_configs=() php_configs=()
+    for existing_config in /etc/apache2/ports.conf /etc/logrotate.d/apache2 \
+        /etc/logrotate.d/nwatch /etc/cron.d/nwatch; do
         [ ! -f "$existing_config" ] || existing_configs+=("$existing_config")
     done
-    (( ${#existing_configs[@]} > 0 )) || return 0
-    printf '%s\n' "Existing configurations to change:"
-    printf ' %s\n' "${existing_configs[@]}"
+    for apache_php_ini in /etc/php/*/apache2/php.ini; do
+        [ -f "$apache_php_ini" ] || continue
+        php_configs+=("${apache_php_ini%/*}/conf.d/99-project-php-hardening.ini")
+    done
+    (( ${#existing_configs[@]} + ${#php_configs[@]} > 0 )) || return 0
+    printf '%s\n' "Configuration targets:"
+    printf ' %s\n' "${existing_configs[@]}" "${php_configs[@]}"
     echo "Apache modules and the Nwatch site will be configured."
     read -r -p "Continue with these changes? [Y/n]: " answer || answer=n
     case "${answer,,}" in
@@ -1253,7 +1259,7 @@ ENV
     for apache_php_ini in /etc/php/*/apache2/php.ini; do
         [ -f "$apache_php_ini" ] || continue
         install_php_hardening "$apache_php_ini" || {
-            log "ERROR: cannot edit $apache_php_ini -abort"
+            log "ERROR: cannot write 99-project-php-hardening.ini -abort"
             exit 1
         }
     done
@@ -1478,7 +1484,9 @@ do_status() {
         echo "Devices:"
         sqlite3 "$db_file" "SELECT status, COUNT(*) FROM devices GROUP BY status;" 2>/dev/null | sed 's/^/ /'
         echo "Ports (active mode):"
-        sqlite3 "$db_file" "SELECT status, COUNT(*) FROM port_scan_state GROUP BY status;" 2>/dev/null | sed 's/^/ /'
+        local ports_mode=server
+        grep -qx 'PORTS_MODE="target"' "$ports_mode_file" 2>/dev/null && ports_mode=target
+        sqlite3 "$db_file" "SELECT status, COUNT(*) FROM port_scan_state WHERE source='$ports_mode' GROUP BY status;" 2>/dev/null | sed 's/^/ /'
     else
         echo "$db_file not found"
     fi

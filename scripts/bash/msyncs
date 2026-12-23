@@ -10,21 +10,35 @@
 # Creates and launches independent MEGAsync instances, each with its own
 # home folder and account. Configuration is interactive on first run.
 #
+# The script runs from /usr/bin/msyncs: install it before the first start.
+#
 # USAGE:
-# COMMAND               ACTION
-# bash msyncs --start   Start
-# bash msyncs --stop    Stop
-# bash msyncs --status  Show status
+# COMMAND                       ACTION
+# sudo bash msyncs --install    Copy to /usr/bin/msyncs, or update that copy
+# sudo bash msyncs --uninstall  Remove it and autostart, keep accounts and data
+# msyncs --start                Start
+# msyncs --stop                 Stop
+# msyncs --status               Show status
 #
 ################################################################################
 
 set -uo pipefail
 
-# no-root check
-if [ "$(id -u)" == "0" ]; then
-    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: This script should not be run as root -abort" >&2
-    exit 1
-fi
+# root check: only the install options need root
+case "${1:-}" in
+  --install|--uninstall)
+    if [ "$(id -u)" != "0" ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: This option must be run as root -abort" >&2
+        exit 1
+    fi
+    ;;
+  *)
+    if [ "$(id -u)" == "0" ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: This script should not be run as root -abort" >&2
+        exit 1
+    fi
+    ;;
+esac
 
 # ------------------------------------------------------------------------------
 # REQUIREMENTS
@@ -32,8 +46,34 @@ fi
 
 echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: msyncs start..."
 
+# install options: copy or remove the program
+installed_path="/usr/bin/msyncs"
+case "${1:-}" in
+  --install)
+    if [ "$(realpath -- "$0")" = "$installed_path" ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: already running from $installed_path -skip"
+    elif install -T -m 755 -o root -g root -- "$0" "$installed_path"; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: installed $installed_path"
+    else
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot install $installed_path -abort" >&2
+        exit 1
+    fi
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: msyncs done"
+    exit 0
+    ;;
+  --uninstall)
+    if ! rm -f -- "$installed_path" /home/*/.config/autostart/msyncs.desktop; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot remove msyncs -abort" >&2
+        exit 1
+    fi
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: msyncs removed; accounts and data kept"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: msyncs done"
+    exit 0
+    ;;
+esac
+
 # check dependencies
-dependencies=("zenity" "libatk-adaptor" "libgail-common" "libgtk2.0-0" "coreutils" "grep")
+dependencies=("zenity" "libatk-adaptor" "libgail-common" "libgtk2.0-0" "coreutils" "grep" "psmisc" "util-linux")
 for dep in "${dependencies[@]}"; do
   if [[ "$dep" == "libgtk2.0-0" ]]; then
     # Check for both libgtk2.0-0 and libgtk2.0-0t64
@@ -67,7 +107,6 @@ mega_dir="MEGA"
 file_path="$real_home/.config/msyncs"
 status_file="$file_path/status"
 err_flag=0
-echo "real_home = $real_home"
 unset QT_SCALE_FACTOR 2>/dev/null
 export NO_AT_BRIDGE=1
 export QT_ACCESSIBILITY=0
@@ -76,35 +115,52 @@ export QT_ACCESSIBILITY=0
 # FUNCTIONS
 # ------------------------------------------------------------------------------
 
+# Function to show names literally in zenity, which reads text as markup
+escape_markup() {
+  printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g'
+}
+
 # Function to run zenity silently
-zenity () {
+zenity() {
   /usr/bin/zenity "$@" 2>/dev/null
 }
 
 # Function to check dependencies
-check_dep () {
+check_dep() {
   if [[ $(whereis "$1") == "$1:" ]]; then
-    echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: dependency '$1' not found" >&2
+    echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: dependency '$1' not found -alert" >&2
     err_flag=1
   fi
 }
 
 # Function to create a Desktop Entry and set it to start at system startup
-generate_desktop_entry () {
+generate_desktop_entry() {
   desktop_entry_path="$real_home/.config/autostart/msyncs.desktop"
-  mkdir -p "$real_home/.config/autostart"
-  echo "[Desktop Entry]" > "$desktop_entry_path"
-  echo "Type=Application" >> "$desktop_entry_path"
-  echo "Exec=/usr/bin/msyncs --start" >> "$desktop_entry_path"
-  echo "Name=msyncs" >> "$desktop_entry_path"
-  echo "Comment=Open all your MEGAsync instances" >> "$desktop_entry_path"
-  echo "Icon=/usr/share/icons/hicolor/256x256/apps/mega.png" >> "$desktop_entry_path"
-  echo "Hidden=false" >> "$desktop_entry_path"
-  chmod +x "$desktop_entry_path"
+  local tmp
+  if mkdir -p "$real_home/.config/autostart" &&
+     tmp=$(mktemp "$desktop_entry_path.XXXXXX") &&
+     printf '%s\n' \
+       "[Desktop Entry]" \
+       "Type=Application" \
+       "Exec=$installed_path --start" \
+       "Name=msyncs" \
+       "Comment=Open all your MEGAsync instances" \
+       "Icon=/usr/share/icons/hicolor/256x256/apps/mega.png" \
+       "Hidden=false" > "$tmp" &&
+     chmod 755 "$tmp" && mv -fT -- "$tmp" "$desktop_entry_path"; then
+    return 0
+  fi
+  if [ -n "${tmp:-}" ]; then rm -f -- "$tmp"; fi
+  echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: cannot create msyncs.desktop -alert" >&2
 }
 
-# Installation function
-start () {
+# Start, or run the setup the first time
+start() {
+  if [ ! -x "$installed_path" ]; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: run: sudo bash msyncs --install -abort" >&2
+    exit 1
+  fi
+
   # prevent overlapping runs
   script_lock="/var/lock/$(basename "$0" .sh).lock"
   if ! (umask 077; : >> "$script_lock") 2>/dev/null ||
@@ -129,15 +185,17 @@ start () {
 }
 
 # Start MEGAsync
-frun () {
+frun() {
     if [ -f "$status_file" ]; then
         if [ "$(cat "$status_file")" == "1" ]; then
-            echo "MEGAsync Instances are already configured, launching the instances..."
+            echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: launching MEGAsync instances..."
             killall megasync 2> /dev/null # Close open megasync instances
+            # --uninstall removes the autostart entry; restore it
+            [ -f "$real_home/.config/autostart/msyncs.desktop" ] || generate_desktop_entry
 
             # Launch each instance in its corresponding folder
             for d in "$real_home/$mega_dir"/*/ ; do
-                echo "Launching $(basename "$d")"
+                echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: launching $(basename "$d")"
                 (exec 200>&-; export HOME="$d"; nohup megasync >/dev/null 2>&1 &)
             done
             echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: msyncs done"
@@ -145,7 +203,7 @@ frun () {
         fi
     fi
 
-    echo "MEGAsync Instances are not configured. Will now start the configuration."
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: no MEGAsync instances, starting setup..."
 
     mega_backup="$real_home/${mega_dir}.bak-$(date +%Y%m%d%H%M%S)"
     if zenity --question --no-wrap --text="This is the first time you are running MEGAsync Instances.\nThe folder $real_home/$mega_dir will be moved to $mega_backup.\nPress Yes to continue, No to abort."; then
@@ -159,7 +217,9 @@ frun () {
         fi
         rm -rf "$file_path"
     else
-        exit
+        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: setup cancelled"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: msyncs done"
+        exit 0
     fi
 
     # Initialize inst_num
@@ -167,7 +227,7 @@ frun () {
 
     # 1-9 number
     while [[ ! $inst_num =~ ^[1-9]$ ]]; do
-        inst_num=$(zenity --entry --text="How many MEGAsync instances do you need? (1-9)") || { echo "Cancelled."; echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: msyncs done"; exit 0; }
+        inst_num=$(zenity --entry --text="How many MEGAsync instances do you need? (1-9)") || { echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: setup cancelled"; echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: msyncs done"; exit 0; }
 
         # check valid number
         if [[ ! $inst_num =~ ^[1-9]$ ]]; then
@@ -180,7 +240,7 @@ frun () {
     for (( i=1; i<=inst_num; i++ )); do
         instance_name=""
         while [[ -z "$instance_name" ]]; do
-            instance_name=$(zenity --entry --text="Insert the name for instance $i/$inst_num") || { echo "Cancelled."; echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: msyncs done"; exit 0; }
+            instance_name=$(zenity --entry --text="Insert the name for instance $i/$inst_num") || { echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: setup cancelled"; echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: msyncs done"; exit 0; }
             if [[ -z "$instance_name" ]]; then
                 zenity --error --text="Instance name cannot be empty."
             elif [[ "$instance_name" == */* || "$instance_name" == . || "$instance_name" == .. ]]; then
@@ -203,7 +263,7 @@ frun () {
         (exec 200>&-; export HOME="$real_home/$mega_dir/${instance_array[$i]}"; nohup megasync >/dev/null 2>&1 &)
         sleep 2
         zenity --warning --width=400 \
-            --text=" INSTANCE ${instance_array[$i]} ($i/$inst_num) \n\n--------------------------------\nDO NOT CLICK OK UNTIL YOU HAVE\nFINISHED CONFIGURING THIS ACCOUNT\nOR IT WILL BE CLOSED AND LOST\n--------------------------------\n\nLog in to your MEGA account\nComplete the configuration\nClose MEGAsync\nTHEN click OK to continue"
+            --text=" INSTANCE $(escape_markup "${instance_array[$i]}") ($i/$inst_num) \n\n--------------------------------\nDO NOT CLICK OK UNTIL YOU HAVE\nFINISHED CONFIGURING THIS ACCOUNT\nOR IT WILL BE CLOSED AND LOST\n--------------------------------\n\nLog in to your MEGA account\nComplete the configuration\nClose MEGAsync\nTHEN click OK to continue"
         killall megasync 2>/dev/null
         sleep 1
     done
@@ -213,23 +273,23 @@ frun () {
     mkdir -p "$file_path"
     echo 1 > "$status_file"
     zenity --info --text="All instances configured. Restarting MEGAsync Instances..."
-    echo "Restarting MEGAsync Instances..."
-    exec /usr/bin/msyncs --start
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: restarting MEGAsync instances..."
+    exec "$installed_path" --start
 }
 
 # Stop MEGAsync
 stop() {
-    echo "Stopping MEGAsync Instances..."
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: stopping MEGAsync instances..."
     killall megasync 2>/dev/null # Close MEGAsync instances
-    echo "MEGAsync Instances stopped."
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: MEGAsync instances stopped"
 }
 
 # Show status of MEGAsync
-status () {
+status() {
   if pidof megasync > /dev/null; then
-    echo "MEGAsync is running."
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: MEGAsync is running"
   else
-    echo "MEGAsync is not running."
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: MEGAsync is not running"
   fi
 }
 
@@ -256,7 +316,7 @@ case "${1:-}" in
     ;;
   *)
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: invalid option -abort" >&2
-    echo "Usage: $0 {--start|--stop|--status}"
+    echo "Usage: $0 {--install|--uninstall|--start|--stop|--status}"
     exit 1
     ;;
 esac

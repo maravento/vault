@@ -44,14 +44,19 @@ fi
 # FUNCTIONS
 # ------------------------------------------------------------------------------
 
+# Function to show file names literally in zenity, which reads text as markup
+escape_markup() {
+    printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g'
+}
+
 # Helpers
 err() {
-    zenity --error --title="Error" --text="$1"
+    zenity --error --title="Error" --text="$(escape_markup "$1")"
     exit 1
 }
 
 info() {
-    zenity --info --title="$2" --text="$1"
+    zenity --info --title="$2" --text="$(escape_markup "$1")"
 }
 
 # Elevation command (pkexec preferred, fallback to sudo)
@@ -71,10 +76,10 @@ check_resource_mounted() {
 
     case "$protocol" in
         "smb")
-            mount | grep -qF "//$resource" && return 0
+            mount | grep -qF "//$resource on " && return 0
             ;;
         "sftp")
-            mount | grep -qF "@$resource" && return 0
+            mount | grep -qF "@$resource:" && return 0
             ;;
     esac
     return 1
@@ -131,14 +136,12 @@ if [[ "$action" == "Unmount" ]]; then
         exit 0
     fi
 
-    selected_row=$(zenity --list \
+    # Zenity returns only the first column of the selected row
+    target=$(zenity --list \
         --title="Unmount" \
         --text="Select a mounted directory to unmount:" \
         --column="Mountpoint" --column="Source" --column="Type" \
         "${mount_map[@]}") || exit 0
-
-    # Zenity returns selected row with columns separated by |
-    target=$(printf '%s' "$selected_row" | cut -d'|' -f1 | sed 's/[[:space:]]*$//')
 
     if [[ -z "$target" ]]; then
         err "No valid mountpoint selected."
@@ -150,7 +153,7 @@ if [[ "$action" == "Unmount" ]]; then
         rm -f "$tmp_err"
     else
         err_msg=$(< "$tmp_err")
-        zenity --error --title="Unmount failed" --width=600 --text="Failed to unmount:\n$target\n\n$err_msg"
+        zenity --error --title="Unmount failed" --width=600 --text="Failed to unmount:\n$(escape_markup "$target\n\n$err_msg")"
         rm -f "$tmp_err"
         exit 1
     fi
@@ -212,7 +215,7 @@ if [[ "$load_connection" == "yes" ]]; then
         err "Invalid connection file: PROTOCOL not defined."
     fi
 
-    if [[ -n "${LOCAL_DIR:-}" && "$LOCAL_DIR" != /* ]]; then
+    if [[ "${LOCAL_DIR:-}" != /* ]]; then
         err "Invalid connection file: LOCAL_DIR must be an absolute path."
     fi
 
@@ -233,8 +236,8 @@ if [[ "$PROTOCOL" == "smb" ]]; then
         SMB_SHARE=$(zenity --entry --title="Share" --text="Enter share name:") || exit 0
         SMB_USER=""
         SMB_PASS=""
-        SMB_USER=$(zenity --entry --title="Username" --text="Username (leave blank for guest):" 2>/dev/null) || true
-        SMB_PASS=$(zenity --entry --hide-text --title="Password" --text="Password (leave blank for guest):" 2>/dev/null) || true
+        SMB_USER=$(zenity --entry --title="Username" --text="Username (leave blank for guest):" 2>/dev/null) || exit 0
+        SMB_PASS=$(zenity --entry --hide-text --title="Password" --text="Password (leave blank for guest):" 2>/dev/null) || exit 0
         LOCAL_DIR=$(zenity --file-selection --directory --title="Select local mount point") || exit 0
 
         # Ask if user wants to save this connection
@@ -278,10 +281,10 @@ EOF
 
     # Check if SMB share is already mounted
     if check_resource_mounted "$SMB_HOST/$SMB_SHARE" "smb"; then
-        mount_info=$(mount | grep -F "//$SMB_HOST/$SMB_SHARE")
+        mount_info=$(mount | grep -F "//$SMB_HOST/$SMB_SHARE on ")
         if ! zenity --question \
             --title="Share Already Mounted" \
-            --text="This SMB share is already mounted:\n\n$mount_info\n\nDo you want to continue?" \
+            --text="This SMB share is already mounted:\n\n$(escape_markup "$mount_info")\n\nDo you want to continue?" \
             --ok-label="Continue" --cancel-label="Cancel"; then
             exit 0
         fi
@@ -291,12 +294,13 @@ EOF
 
     # Check if mount point is already in use
     if mountpoint -q "$LOCAL_DIR"; then
-        current_src=$(mount | grep -F "$LOCAL_DIR" | awk '{print $1}')
+        current_src=$(findmnt -n -o SOURCE --mountpoint "$LOCAL_DIR")
         if zenity --question \
             --title="Mount Point In Use" \
-            --text="$LOCAL_DIR is already mounted with:\n$current_src\n\nUnmount it first?" \
+            --text="$(escape_markup "$LOCAL_DIR is already mounted with:\n$current_src")\n\nUnmount it first?" \
             --ok-label="Unmount" --cancel-label="Cancel"; then
-            $elevate_cmd umount -f "$LOCAL_DIR" 2>/dev/null || true
+            $elevate_cmd umount -f "$LOCAL_DIR" 2>/dev/null \
+                || err "Failed to unmount: $LOCAL_DIR"
             sleep 1
         else
             exit 0
@@ -316,7 +320,7 @@ EOF
             if [[ -z "${SMB_PASS:-}" ]]; then
                 SMB_PASS=$(zenity --entry --hide-text --title="Password" \
                     --text="Credentials file not found for '$SMB_USER'. Enter password (leave blank for guest):" \
-                    2>/dev/null) || true
+                    2>/dev/null) || exit 0
             fi
             mount_creds_file=$(mktemp)
             chmod 600 "$mount_creds_file"
@@ -336,6 +340,15 @@ EOF
         if $elevate_cmd env HOME="$HOME" mount -t cifs "//$SMB_HOST/$SMB_SHARE" "$LOCAL_DIR" -o "$mount_opts" 2> "$tmp_err"; then
             success=1
             break
+        else
+            mount_rc=$?
+        fi
+
+        # Other versions cannot help if pkexec was not authorized (126, 127)
+        # or the server denied authenticated access (13)
+        if [[ $mount_rc -eq 126 || $mount_rc -eq 127 ]] \
+            || { [[ -n "${SMB_USER:-}" ]] && grep -qF "error(13)" "$tmp_err"; }; then
+            break
         fi
     done
 
@@ -347,7 +360,7 @@ EOF
         xdg-open "$LOCAL_DIR" >/dev/null 2>&1 &
     else
         err_msg=$(< "$tmp_err")
-        zenity --error --title="Mount failed" --width=600 --text="Mount failed for //$SMB_HOST/$SMB_SHARE.\n\n$err_msg"
+        zenity --error --title="Mount failed" --width=600 --text="$(escape_markup "Mount failed for //$SMB_HOST/$SMB_SHARE.\n\n$err_msg")"
         rm -f "$tmp_err"
         exit 1
     fi
@@ -362,8 +375,8 @@ if [[ "$PROTOCOL" == "sftp" ]]; then
         SFTP_HOST=$(zenity --entry --title="SFTP Host" --text="Enter host (e.g. 192.168.0.10):") || exit 0
         SFTP_USER=""
         SFTP_PATH=""
-        SFTP_USER=$(zenity --entry --title="Username" --text="Enter username (optional):" 2>/dev/null) || true
-        SFTP_PATH=$(zenity --entry --title="Remote Path" --text="Enter remote path (optional, e.g. /home/user):" 2>/dev/null) || true
+        SFTP_USER=$(zenity --entry --title="Username" --text="Enter username (optional):" 2>/dev/null) || exit 0
+        SFTP_PATH=$(zenity --entry --title="Remote Path" --text="Enter remote path (optional, e.g. /home/user):" 2>/dev/null) || exit 0
         LOCAL_DIR=$(zenity --file-selection --directory --title="Select local mount point") || exit 0
 
         # Ask if user wants to save this connection
@@ -403,10 +416,10 @@ EOF
 
     # Check if SFTP host is already mounted
     if check_resource_mounted "$SFTP_HOST" "sftp"; then
-        mount_info=$(mount | grep -F "@$SFTP_HOST")
+        mount_info=$(mount | grep -F "@$SFTP_HOST:")
         if ! zenity --question \
             --title="SFTP Already Mounted" \
-            --text="This SFTP host is already mounted:\n\n$mount_info\n\nDo you want to continue?" \
+            --text="This SFTP host is already mounted:\n\n$(escape_markup "$mount_info")\n\nDo you want to continue?" \
             --ok-label="Continue" --cancel-label="Cancel"; then
             exit 0
         fi
@@ -416,12 +429,13 @@ EOF
 
     # Check if mount point is already in use
     if mountpoint -q "$LOCAL_DIR"; then
-        current_src=$(mount | grep -F "$LOCAL_DIR" | awk '{print $1}')
+        current_src=$(findmnt -n -o SOURCE --mountpoint "$LOCAL_DIR")
         if zenity --question \
             --title="Mount Point In Use" \
-            --text="$LOCAL_DIR is already mounted with:\n$current_src\n\nUnmount it first?" \
+            --text="$(escape_markup "$LOCAL_DIR is already mounted with:\n$current_src")\n\nUnmount it first?" \
             --ok-label="Unmount" --cancel-label="Cancel"; then
-            fusermount -u "$LOCAL_DIR" 2>/dev/null || true
+            fusermount -u "$LOCAL_DIR" 2>/dev/null \
+                || err "Failed to unmount: $LOCAL_DIR"
             sleep 1
         else
             exit 0
@@ -486,12 +500,13 @@ EOF
 
     # Check if mount point is already in use
     if mountpoint -q "$LOCAL_DIR"; then
-        current_src=$(mount | grep -F "$LOCAL_DIR" | awk '{print $1}')
+        current_src=$(findmnt -n -o SOURCE --mountpoint "$LOCAL_DIR")
         if zenity --question \
             --title="Mount Point In Use" \
-            --text="$LOCAL_DIR is already mounted with:\n$current_src\n\nUnmount it first?" \
+            --text="$(escape_markup "$LOCAL_DIR is already mounted with:\n$current_src")\n\nUnmount it first?" \
             --ok-label="Unmount" --cancel-label="Cancel"; then
-            $elevate_cmd umount -f "$LOCAL_DIR" 2>/dev/null || true
+            $elevate_cmd umount -f "$LOCAL_DIR" 2>/dev/null \
+                || err "Failed to unmount: $LOCAL_DIR"
             sleep 1
         else
             exit 0
@@ -504,7 +519,7 @@ EOF
         info "Mounted via FUSE command." "Mounted"
     else
         err_msg=$(< "$tmp_err")
-        zenity --error --title="FUSE mount failed" --width=600 --text="Failed to run FUSE command.\n\n$err_msg"
+        zenity --error --title="FUSE mount failed" --width=600 --text="Failed to run FUSE command.\n\n$(escape_markup "$err_msg")"
         rm -f "$tmp_err"
         exit 1
     fi

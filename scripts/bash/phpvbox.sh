@@ -169,10 +169,10 @@ check_internet
 existing_configs=()
 [ -f /etc/default/virtualbox ] && existing_configs+=(/etc/default/virtualbox)
 for apache_php_ini in /etc/php/*/apache2/php.ini; do
-    [ -f "$apache_php_ini" ] && existing_configs+=("$apache_php_ini")
+    [ -f "$apache_php_ini" ] && existing_configs+=("${apache_php_ini%/*}/conf.d/99-project-php-hardening.ini")
 done
 if [ "${#existing_configs[@]}" -gt 0 ]; then
-    echo "phpvbox will modify these existing configurations:"
+    echo "Configuration targets:"
     printf ' %s\n' "${existing_configs[@]}"
     echo "Apache and vboxweb-service will be restarted."
     read -r -p "Continue with these changes? [y/N]: " config_answer || config_answer=""
@@ -185,7 +185,7 @@ if [ "${#existing_configs[@]}" -gt 0 ]; then
 fi
 
 # check dependencies
-pkgs=(bsdutils lsof unzip apache2 apache2-bin apache2-data apache2-doc apache2-utils libapache2-mod-php php php-soap php-xml curl procps cron iproute2 libc-bin coreutils grep sed)
+pkgs=(bsdutils util-linux unzip apache2 apache2-bin apache2-data apache2-doc apache2-utils libapache2-mod-php php php-soap php-xml curl procps cron iproute2 libc-bin coreutils grep sed)
 missing=()
 for p in "${pkgs[@]}"; do
     [[ "$(dpkg-query -W -f='${Status}' "$p" 2>/dev/null)" == *"ok installed"* ]] || missing+=("$p")
@@ -203,8 +203,7 @@ if [ "${#missing[@]}" -gt 0 ]; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Waiting for APT/DPKG locks to be released..."
     apt_lock_timeout=120
     apt_lock_elapsed=0
-    apt_lock_files=(/var/lib/apt/lists/lock /var/cache/apt/archives/lock /var/lib/dpkg/lock /var/lib/dpkg/lock-frontend)
-    while lsof "${apt_lock_files[@]}" >/dev/null 2>&1; do
+    while lslocks -rno PATH | grep -E '^/var/(lib/(dpkg/lock(-frontend)?|apt/lists/lock)|cache/apt/archives/lock)$' > /dev/null; do
         if [ "$apt_lock_elapsed" -ge "$apt_lock_timeout" ]; then
             echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: APT/DPKG locks still held after ${apt_lock_timeout}s -abort" >&2
             exit 1
@@ -297,6 +296,24 @@ get_file() {
 # PHPVBOX
 # ------------------------------------------------------------------------------
 
+# phpVirtualBox answers only to this server
+cat > /etc/apache2/conf-available/phpvirtualbox.conf <<'PHPVBOX_CONF' || {
+<Directory /var/www/html/phpvirtualbox>
+    Require local
+</Directory>
+PHPVBOX_CONF
+    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot write phpvirtualbox.conf -abort" >&2
+    exit 1
+}
+if ! a2enconf -q phpvirtualbox; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot enable phpvirtualbox.conf -abort" >&2
+    exit 1
+fi
+if ! systemctl reload-or-restart apache2; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot reload apache2 -abort" >&2
+    exit 1
+fi
+
 (
     work_dir=$(mktemp -d) || {
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot create temporary directory -abort" >&2
@@ -318,12 +335,19 @@ get_file() {
     # change user
     safe_local_user=$(printf '%s' "$local_user" | sed -e 's/[\&:]/\\&/g')
     sed -i "0,/var \\\$username/{/var \\\$username/s:'vbox':'$safe_local_user':}" phpvirtualbox-master/config.php
+    # a reinstall keeps the user's config.php
+    if [ -f /var/www/html/phpvirtualbox/config.php ]; then
+        cp -p /var/www/html/phpvirtualbox/config.php phpvirtualbox-master/config.php
+        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: existing config.php kept"
+    fi
     # move folder to final path (remove previous install to avoid nesting on reinstall)
     rm -rf /var/www/html/phpvirtualbox
     mv phpvirtualbox-master/ /var/www/html/phpvirtualbox
 )
 # set chown
 chown -R www-data:www-data /var/www/html/phpvirtualbox
+# config.php holds a system password: only Apache and root can read it
+chmod 640 /var/www/html/phpvirtualbox/config.php
 # create virtualbox file config
 if [ -f /etc/default/virtualbox ] && [ ! -f /etc/default/virtualbox.bak ]; then
     cp -p /etc/default/virtualbox /etc/default/virtualbox.bak || {
@@ -340,7 +364,7 @@ fi
 for apache_php_ini in /etc/php/*/apache2/php.ini; do
     [ -f "$apache_php_ini" ] || continue
     install_php_hardening "$apache_php_ini" || {
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot edit $apache_php_ini -abort" >&2
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot write 99-project-php-hardening.ini -abort" >&2
         exit 1
     }
 done
@@ -388,6 +412,10 @@ if ! service cron restart; then
 fi
 echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: script and cron task added"
 echo
+if grep -q "^var \$password = 'pass';" /var/www/html/phpvirtualbox/config.php; then
+    echo "Before using it, edit: /var/www/html/phpvirtualbox/config.php"
+    echo "Replace 'pass' with the system password of: $local_user"
+fi
 echo "Access: http://localhost/phpvirtualbox"
 echo "Default user: admin / Default password: admin"
 echo "Go to: Admin menu -> Change Password"

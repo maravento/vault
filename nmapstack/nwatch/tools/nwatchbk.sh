@@ -275,7 +275,7 @@ db_usable() {
 
 # Restore one backup chosen from the list. A new backup is made first.
 do_restore() {
-    local copies=() entries=() copy_name stamp choice confirm entry i stage
+    local copies=() entries=() copy_name stamp choice confirm entry copy_index stage wait_attempt
     local restore_item env_status env_key env_value iface db_missing=0 daemon daemon_pattern
 
     if [[ ! -t 0 ]]; then
@@ -298,9 +298,9 @@ do_restore() {
 
     echo ""
     echo "==== Nwatch Restore ===="
-    for i in "${!copies[@]}"; do
-        copy_name="$(basename "${copies[$i]}")"
-        echo "$((i + 1))) ${copy_name:9:4}-${copy_name:13:2}-${copy_name:15:2} ${copy_name:18:2}:${copy_name:20:2}:${copy_name:22:2}"
+    for copy_index in "${!copies[@]}"; do
+        copy_name="$(basename "${copies[$copy_index]}")"
+        echo "$((copy_index + 1))) ${copy_name:9:4}-${copy_name:13:2}-${copy_name:15:2} ${copy_name:18:2}:${copy_name:20:2}:${copy_name:22:2}"
     done
     while true; do
         read -r -p "Select backup [Enter cancels]: " choice || {
@@ -434,7 +434,7 @@ do_restore() {
     for daemon in nwatchlan nwatchports; do
         daemon_pattern="^([^ ]*/)?bash ([^ ]*/)?${daemon}[.]sh --start"
         pkill -f "$daemon_pattern" || true
-        for i in {1..20}; do
+        for wait_attempt in {1..20}; do
             pgrep -f "$daemon_pattern" >/dev/null || break
             sleep 0.5
         done

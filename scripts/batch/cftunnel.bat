@@ -298,7 +298,7 @@ function Set-Autostart([bool]$Enable) {
     if ($Enable) {
         # Windows limits Run command lines to 260 characters.
         if ($command.Length -gt 260 -or $env:CFTUNNEL_SELF.Contains('%')) { throw 'Script path is unsuitable for HKCU Run autostart' }
-        $null = New-Item -Path $key -Force
+        if (!(Test-Path -LiteralPath $key)) { $null = New-Item -Path $key -Force }
         $null = New-ItemProperty -LiteralPath $key -Name $name -Value $command -PropertyType String -Force
     } elseif ($property) { Remove-ItemProperty -LiteralPath $key -Name $name }
 }

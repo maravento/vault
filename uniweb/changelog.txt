@@ -1,5 +1,8 @@
 ﻿## uniweb CHANGELOG
 
+2026.12.23
+Added: HeidiSQL_12.23_64_Portable
+
 2026.11.18
 Added: VisualCppRedist_AIO_x86_x64 v0.107.0
 Added: jre-8u513-windows-x64

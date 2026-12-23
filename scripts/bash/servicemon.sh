@@ -127,6 +127,9 @@ for dep in coreutils util-linux iproute2 libc-bin grep sed; do
     fi
 done
 
+# validation - integer only; use directly with =~
+UH_UINT='^(0|[1-9][0-9]*)$'
+
 mod_name="servicemon"
 mod_dir="/usr/share/webmin/$mod_name"
 etc_dir="/etc/webmin/$mod_name"
@@ -268,6 +271,11 @@ print <<'EOCSS';
     background-color: #f8d7da;
     color: #721c24;
     border: 1px solid #f5c6cb;
+}
+.status-stopped, .status-activating, .status-deactivating {
+    background-color: #e9ecef;
+    color: #495057;
+    border: 1px solid #ced4da;
 }
 .action-btn {
     padding: 6px 16px;
@@ -413,13 +421,21 @@ my $active_services = 0;
 my $failed_services = 0;
 
 my @failed_list = ();
+my @stopped_list = ();
+my @changing_list = ();
+my %state_of;
 my @active_list = ();
 
 foreach my $service (@all_services) {
     my $status = check_service_status($service);
+    $state_of{$service} = $status;
 
     if ($status eq 'active') {
         push @active_list, $service;
+    } elsif ($status eq 'stopped') {
+        push @stopped_list, $service;
+    } elsif ($status eq 'activating' || $status eq 'deactivating') {
+        push @changing_list, $service;
     } else {
         push @failed_list, $service;
     }
@@ -441,6 +457,16 @@ print "</div>";
 print "<div class='stat-item'>";
 print "<span class='stat-number' style='color: #d4edda;'>$active_services</span>";
 print "<span class='stat-label'>$text{'summary_active'}</span>";
+print "</div>";
+
+print "<div class='stat-item'>";
+print "<span class='stat-number'>" . scalar(@stopped_list) . "</span>";
+print "<span class='stat-label'>$text{'summary_stopped'}</span>";
+print "</div>";
+
+print "<div class='stat-item'>";
+print "<span class='stat-number'>" . scalar(@changing_list) . "</span>";
+print "<span class='stat-label'>$text{'summary_changing'}</span>";
 print "</div>";
 
 print "<div class='stat-item'>";
@@ -485,13 +511,14 @@ print "<tbody>";
 my $services_shown = 0;
 
 if ($filter_mode eq 'default' || $filter_mode eq 'failed') {
-    foreach my $service (@failed_list) {
+    foreach my $service (@failed_list, $filter_mode eq 'default' ? (@changing_list, @stopped_list) : ()) {
+        my $state = $state_of{$service};
         my $display_name = $service;
         $display_name =~ s/\.service$//;
 
-        print "<tr class='service-row-failed'>";
+        print "<tr class='service-row-$state'>";
         print "<td><span class='service-icon'> </span><span class='service-name'>$display_name</span></td>";
-        print "<td><span class='status-badge status-failed'> $text{'status_failed'}</span></td>";
+        print "<td><span class='status-badge status-$state'> $text{'status_' . $state}</span></td>";
         print "<td style='text-align: center;'>";
         print &ui_submit($text{'action_start'}, "start_$service", undef, undef, "class='action-btn btn-start'");
         print " ";
@@ -586,7 +613,15 @@ sub check_service_status {
     my $active_output = `systemctl is-active \Q$service\E 2>/dev/null`;
     chomp($active_output);
     return 'active' if $active_output eq 'active';
-    return 'stopped';
+    # a service that ended without errors is stopped, not failed
+    return 'stopped' if $active_output eq 'inactive';
+    if ($active_output eq 'activating' || $active_output eq 'deactivating') {
+        # a service restarted again and again after an error is failed
+        my $detail = `systemctl show \Q$service\E --property=SubState --property=Result 2>/dev/null`;
+        return 'failed' if $detail =~ /^SubState=auto-restart/m && $detail !~ /^Result=success$/m;
+        return $active_output;
+    }
+    return 'failed';
 }
 
 INDEXCGI
@@ -619,6 +654,9 @@ table_status=Status
 table_actions=Actions
 status_active=Active
 status_failed=Failed
+status_stopped=Stopped
+status_activating=Starting
+status_deactivating=Stopping
 action_start=Start
 action_stop=Stop
 action_restart=Restart
@@ -627,7 +665,9 @@ summary_title=Summary
 summary_total=Total services
 summary_active=Active services
 summary_failed=Failed services
-summary_all_ok=All services are working correctly
+summary_stopped=Stopped services
+summary_changing=Starting or stopping
+summary_all_ok=No failed services
 summary_needs_attention=service(s) require attention
 index=Webmin Index
 index_return=Return to Services Monitor
@@ -638,7 +678,7 @@ config_about_desc=Services Monitor is a Webmin module that allows you to monitor
 config_features_title=Features
 config_feature_1=Monitor all enabled system services in real-time
 config_feature_2=Start, stop, and restart services with one click
-config_feature_3=Visual status indicators (Active/Failed)
+config_feature_3=Visual status indicators (Active, Stopped, Starting, Stopping, Failed)
 config_feature_4=Syslog integration for all service actions
 config_feature_5=Multi-language support (English and Spanish)
 config_location_title=Module Locations
@@ -651,10 +691,10 @@ config_notifications_title=System Logs
 config_notifications_desc=All service actions are logged to syslog with the tag 'servicemon'.
 config_filter_title=Service Display Filter
 config_filter_desc=Select which services to display in the main interface:
-config_filter_default=Default (Failed + Active services)
+config_filter_default=Default (All services)
 config_filter_active=Active services only
 config_filter_failed=Failed services only
-config_filter_help=This setting controls which services are shown in the main monitor interface. 'Default' shows all services, 'Active' shows only running services, and 'Failed' shows only stopped or failed services.
+config_filter_help=This setting controls which services are shown in the main monitor interface. 'Default' shows all services, 'Active' shows only running services, and 'Failed' shows only failed services.
 config_save=Save Configuration
 config_saved=Configuration saved successfully
 config_refresh_title=Auto-Refresh Settings
@@ -662,7 +702,7 @@ config_refresh_desc=Configure automatic page refresh to monitor services in real
 config_auto_refresh=Enable auto-refresh
 config_refresh_interval=Refresh interval (seconds)
 config_refresh_help=When enabled, the page will automatically reload every X seconds. Minimum recommended: 30 seconds to avoid excessive server load.
-filter_showing_default=Showing: All services (Failed + Active)
+filter_showing_default=Showing: All services
 filter_showing_active=Showing: Active services only
 filter_showing_failed=Showing: Failed services only
 filter_no_services=No services match the current filter
@@ -676,6 +716,9 @@ table_status=Estado
 table_actions=Acciones
 status_active=Activo
 status_failed=Fallido
+status_stopped=Detenido
+status_activating=Iniciando
+status_deactivating=Deteniendo
 action_start=Iniciar
 action_stop=Detener
 action_restart=Reiniciar
@@ -684,7 +727,9 @@ summary_title=Resumen
 summary_total=Total de servicios
 summary_active=Servicios activos
 summary_failed=Servicios fallidos
-summary_all_ok=Todos los servicios estan funcionando correctamente
+summary_stopped=Servicios detenidos
+summary_changing=Iniciando o deteniendo
+summary_all_ok=No hay servicios fallidos
 summary_needs_attention=servicio(s) que requieren atencion
 index=Indice de Webmin
 index_return=Volver al Monitor de Servicios
@@ -695,7 +740,7 @@ config_about_desc=Monitor de Servicios es un modulo de Webmin que le permite mon
 config_features_title=Caracteristicas
 config_feature_1=Monitorear todos los servicios del sistema habilitados en tiempo real
 config_feature_2=Iniciar, detener y reiniciar servicios con un clic
-config_feature_3=Indicadores visuales de estado (Activo/Fallido)
+config_feature_3=Indicadores visuales de estado (Activo, Detenido, Iniciando, Deteniendo, Fallido)
 config_feature_4=Integracion con syslog para todas las acciones de servicios
 config_feature_5=Soporte multiidioma (Ingles y Espanol)
 config_location_title=Ubicaciones del Modulo
@@ -708,10 +753,10 @@ config_notifications_title=Registros del Sistema
 config_notifications_desc=Todas las acciones de servicios se registran en syslog con la etiqueta 'servicemon'.
 config_filter_title=Filtro de Visualizacion de Servicios
 config_filter_desc=Seleccione que servicios mostrar en la interfaz principal:
-config_filter_default=Predeterminado (Servicios Fallidos + Activos)
+config_filter_default=Predeterminado (Todos los servicios)
 config_filter_active=Solo servicios activos
 config_filter_failed=Solo servicios fallidos
-config_filter_help=Esta configuracion controla que servicios se muestran en la interfaz principal del monitor. 'Predeterminado' muestra todos los servicios, 'Activo' muestra solo los servicios en ejecucion, y 'Fallido' muestra solo los servicios detenidos o fallidos.
+config_filter_help=Esta configuracion controla que servicios se muestran en la interfaz principal del monitor. 'Predeterminado' muestra todos los servicios, 'Activo' muestra solo los servicios en ejecucion, y 'Fallido' muestra solo los servicios fallidos.
 config_save=Guardar Configuracion
 config_saved=Configuracion guardada exitosamente
 config_refresh_title=Configuracion de Auto-actualizacion
@@ -719,20 +764,20 @@ config_refresh_desc=Configure la recarga automatica de la pagina para monitorear
 config_auto_refresh=Activar auto-actualizacion
 config_refresh_interval=Intervalo de actualizacion (segundos)
 config_refresh_help=Cuando esta activado, la pagina se recargara automaticamente cada X segundos. Minimo recomendado: 30 segundos para evitar carga excesiva del servidor.
-filter_showing_default=Mostrando: Todos los servicios (Fallidos + Activos)
+filter_showing_default=Mostrando: Todos los servicios
 filter_showing_active=Mostrando: Solo servicios activos
 filter_showing_failed=Mostrando: Solo servicios fallidos
 filter_no_services=No hay servicios que coincidan con el filtro actual
 EOF
 
     cat > "$mod_dir/config.info" <<'EOF'
-filter_mode=Service Display Filter,4,default-Default (Failed + Active services),active-Active services only,failed-Failed services only
+filter_mode=Service Display Filter,4,default-Default (All services),active-Active services only,failed-Failed services only
 auto_refresh=Auto-refresh,1,1-Enabled,0-Disabled
 refresh_interval=Refresh interval (seconds),3,30
 EOF
 
     cat > "$mod_dir/config.info.es" <<'EOF'
-filter_mode=Filtro de Visualizacion de Servicios,4,default-Predeterminado (Servicios Fallidos + Activos),active-Solo servicios activos,failed-Solo servicios fallidos
+filter_mode=Filtro de Visualizacion de Servicios,4,default-Predeterminado (Todos los servicios),active-Solo servicios activos,failed-Solo servicios fallidos
 auto_refresh=Auto-actualizacion,1,1-Activado,0-Desactivado
 refresh_interval=Intervalo de actualizacion (segundos),3,30
 EOF
@@ -743,11 +788,17 @@ auto_refresh=0
 refresh_interval=30
 EOF
 
-    cat > "$etc_dir/config" <<'EOF'
+    # write the default settings only if there are none
+    if [ ! -f "$etc_dir/config" ] && ! cat > "$etc_dir/config" <<'EOF'
 filter_mode=default
 auto_refresh=0
 refresh_interval=30
 EOF
+    then
+        rm -f "$etc_dir/config"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot create servicemon settings -abort" >&2
+        exit 1
+    fi
 
     cat > "$mod_dir/servicemon-lib.pl" <<'EOF'
 #!/usr/bin/perl
@@ -787,7 +838,7 @@ EOF
 <h3>Features</h3>
 <ul>
 <li>View all enabled system services</li>
-<li>See service status (Active or Failed)</li>
+<li>See service status (Active, Stopped, Starting, Stopping or Failed)</li>
 <li>Start, stop, or restart services</li>
 <li>Real-time status updates</li>
 <li>Automatic notifications via syslog</li>
@@ -796,14 +847,16 @@ EOF
 
 <h3>Service Status</h3>
 <p><b>Active:</b> The service is currently running</p>
-<p><b>Failed:</b> The service is not running (stopped or failed)</p>
+<p><b>Stopped:</b> The service is not running and ended without errors</p>
+<p><b>Starting / Stopping:</b> The service is changing state</p>
+<p><b>Failed:</b> The service ended with an error or cannot start</p>
 
 <h3>Service Filtering</h3>
 <p>You can configure which services to display in the module configuration:</p>
 <ul>
-<li><b>Default:</b> Shows both failed and active services</li>
+<li><b>Default:</b> Shows all services</li>
 <li><b>Active only:</b> Shows only running services</li>
-<li><b>Failed only:</b> Shows only stopped or failed services</li>
+<li><b>Failed only:</b> Shows only failed services</li>
 </ul>
 
 <h3>Notifications</h3>
@@ -824,7 +877,7 @@ EOF
 <h3>Caracteristicas</h3>
 <ul>
 <li>Ver todos los servicios del sistema habilitados</li>
-<li>Ver el estado de los servicios (Activo o Fallido)</li>
+<li>Ver el estado de los servicios (Activo, Detenido, Iniciando, Deteniendo o Fallido)</li>
 <li>Iniciar, detener o reiniciar servicios</li>
 <li>Actualizaciones de estado en tiempo real</li>
 <li>Notificaciones automaticas via syslog</li>
@@ -833,14 +886,16 @@ EOF
 
 <h3>Estado de los Servicios</h3>
 <p><b>Activo:</b> El servicio esta actualmente en ejecucion</p>
-<p><b>Fallido:</b> El servicio no esta en ejecucion (detenido o fallido)</p>
+<p><b>Detenido:</b> El servicio no esta en ejecucion y termino sin errores</p>
+<p><b>Iniciando / Deteniendo:</b> El servicio esta cambiando de estado</p>
+<p><b>Fallido:</b> El servicio termino con un error o no puede iniciarse</p>
 
 <h3>Filtrado de Servicios</h3>
 <p>Puede configurar que servicios mostrar en la configuracion del modulo:</p>
 <ul>
-<li><b>Predeterminado:</b> Muestra servicios fallidos y activos</li>
+<li><b>Predeterminado:</b> Muestra todos los servicios</li>
 <li><b>Solo activos:</b> Muestra solo servicios en ejecucion</li>
-<li><b>Solo fallidos:</b> Muestra solo servicios detenidos o fallidos</li>
+<li><b>Solo fallidos:</b> Muestra solo servicios fallidos</li>
 </ul>
 
 <h3>Notificaciones</h3>
@@ -917,7 +972,13 @@ ICONEOF
     echo ""
     echo "Please log out and log back into Webmin to see new module"
     echo "You can find it under 'System' category"
-    echo "https://localhost:10000/servicemon/"
+    webmin_port=$(awk -F= '$1 == "port" {print $2; exit}' /etc/webmin/miniserv.conf 2>/dev/null) || webmin_port=""
+    if [[ "$webmin_port" =~ $UH_UINT ]] && (( ${#webmin_port} <= 5 && webmin_port >= 1 && webmin_port <= 65535 )); then
+        echo "https://localhost:${webmin_port}/servicemon/"
+    else
+        echo "Webmin path: /servicemon/"
+    fi
+    unset webmin_port
     echo ""
     echo "To view syslog entries: grep servicemon /var/log/syslog"
     echo ""

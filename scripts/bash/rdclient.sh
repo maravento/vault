@@ -6,8 +6,7 @@
 # RustDesk Client Install
 # FILE: rdclient.sh
 #
-# DESCRIPTION: Installs or removes the RustDesk client, and sets the keyboard
-# layout that matches the system language.
+# DESCRIPTION: Installs or removes the RustDesk client.
 #
 # USAGE:
 # COMMAND                ACTION
@@ -80,8 +79,6 @@ if ! local_user=$(detect_local_user); then
 fi
 echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: using local user: $local_user"
 
-user_lang=$(locale | grep LANG= | cut -d= -f2 | cut -d_ -f1) || true
-
 export LANG=${LANG:-C.UTF-8}
 export LC_ALL=${LC_ALL:-C.UTF-8}
 
@@ -144,7 +141,7 @@ check_internet() {
 
 # dependencies (network checks, before the menu)
 net_checked=0
-for dep in iproute2 libc-bin coreutils grep sed curl wget lsof; do
+for dep in iproute2 libc-bin coreutils grep sed curl wget util-linux; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         if [ "$net_checked" -eq 0 ]; then
             if ! command -v ip >/dev/null 2>&1; then
@@ -189,112 +186,38 @@ retry_cmd() {
     done
 }
 
-# RustDesk's own packages; the tools the script uses are initial dependencies
-check_dependencies() {
-    pkgs='libclang-dev ninja-build libayatana-appindicator3-1 libgstreamer1.0-dev libayatana-appindicator3-dev'
-    missing=()
-    for p in $pkgs; do
-        [[ "$(dpkg-query -W -f='${Status}' "$p" 2>/dev/null)" == *"ok installed"* ]] || missing+=("$p")
+# Waits for APT to be free and updates the package lists
+prepare_apt() {
+    apt_lock_timeout=120
+    apt_lock_elapsed=0
+    while lslocks -rno PATH | grep -E '^/var/(lib/(dpkg/lock(-frontend)?|apt/lists/lock)|cache/apt/archives/lock)$' > /dev/null; do
+        if [ "$apt_lock_elapsed" -ge "$apt_lock_timeout" ]; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: APT/DPKG locks still held after ${apt_lock_timeout}s -abort" >&2
+            exit 1
+        fi
+        echo "   Locks still held, waiting... (${apt_lock_elapsed}s elapsed)"
+        sleep 5
+        apt_lock_elapsed=$((apt_lock_elapsed + 5))
     done
-    unavailable=()
-    for p in "${missing[@]}"; do
-        apt-cache show "$p" &>/dev/null || unavailable+=("$p")
-    done
-
-    if [ ${#unavailable[@]} -gt 0 ]; then
-        for u in "${unavailable[@]}"; do echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: dependency not found in APT: $u -alert"; done
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: install them manually or enable repos -abort" >&2
+    if ! retry_cmd "update package lists" apt-get -qq update; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: failed to update package lists -abort" >&2
         exit 1
-    fi
-
-    if [ ${#missing[@]} -gt 0 ]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Installing missing dependencies: ${missing[*]}"
-        apt_lock_timeout=120
-        apt_lock_elapsed=0
-        apt_lock_files="/var/lib/apt/lists/lock /var/cache/apt/archives/lock /var/lib/dpkg/lock /var/lib/dpkg/lock-frontend"
-        while lsof $apt_lock_files >/dev/null 2>&1; do
-            if [ "$apt_lock_elapsed" -ge "$apt_lock_timeout" ]; then
-                echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: APT/DPKG locks still held after ${apt_lock_timeout}s -abort" >&2
-                exit 1
-            fi
-            echo "   Locks still held, waiting... (${apt_lock_elapsed}s elapsed)"
-            sleep 5
-            apt_lock_elapsed=$((apt_lock_elapsed + 5))
-        done
-        if ! retry_cmd "update package lists" apt-get -qq update; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: failed to update package lists -abort" >&2
-            exit 1
-        fi
-        if ! retry_cmd "install packages" apt-get install -y "${missing[@]}"; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: failed to install dependencies -abort" >&2
-            exit 1
-        fi
-    fi
-
-    # rustdesk depends on libxdo3 | libxdo4 (either one satisfies it)
-    if [[ "$(dpkg-query -W -f='${Status}' libxdo3 2>/dev/null)" != *"ok installed"* ]] && [[ "$(dpkg-query -W -f='${Status}' libxdo4 2>/dev/null)" != *"ok installed"* ]]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Installing missing dependency: libxdo3"
-        if ! retry_cmd "install packages" apt-get install -y libxdo3; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: failed to install libxdo3 -abort" >&2
-            exit 1
-        fi
     fi
 }
 
-setup_keyboard() {
-    if [ -z "$local_user" ]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: local user not found, keyboard setup -skip"
-        return
-    fi
-
-    user_home=$(getent passwd "$local_user" | cut -d: -f6)
-    xprofile_path="$user_home/.xprofile"
-    local_group=$(id -gn "$local_user")
-
-    if [ ! -f "$xprofile_path" ]; then
-        touch "$xprofile_path"
-        chown "$local_user:$local_group" "$xprofile_path" 2>/dev/null || true
-    fi
-
-    case "$user_lang" in
-        es) kb_layout="latam" ;;
-        en) kb_layout="us" ;;
-        fr) kb_layout="fr" ;;
-        de) kb_layout="de" ;;
-        it) kb_layout="it" ;;
-        pt) kb_layout="br" ;;
-        ru) kb_layout="ru" ;;
-        ja) kb_layout="jp" ;;
-        zh) kb_layout="cn" ;;
-        ko) kb_layout="kr" ;;
-        ar) kb_layout="ara" ;;
-        tr) kb_layout="tr" ;;
-        pl) kb_layout="pl" ;;
-        nl) kb_layout="nl" ;;
-        sv) kb_layout="se" ;;
-        no) kb_layout="no" ;;
-        da) kb_layout="dk" ;;
-        fi) kb_layout="fi" ;;
-        cs) kb_layout="cz" ;;
-        hu) kb_layout="hu" ;;
-        ro) kb_layout="ro" ;;
-        el) kb_layout="gr" ;;
-        he) kb_layout="il" ;;
-        th) kb_layout="th" ;;
-        vi) kb_layout="vn" ;;
-        *) kb_layout="us" ;;
-    esac
-
-    if ! grep -q "setxkbmap $kb_layout" "$xprofile_path"; then
-        echo "setxkbmap $kb_layout # rdclient managed" >> "$xprofile_path"
-        chown "$local_user:$local_group" "$xprofile_path" 2>/dev/null || true
+# Deletes only the keyboard lines marked as this script's own
+remove_keyboard_lines() {
+    local xprofile_path
+    xprofile_path="$(getent passwd "$local_user" | cut -d: -f6)/.xprofile"
+    if grep -qs ' # rdclient managed$' "$xprofile_path"; then
+        sed -i --follow-symlinks '/ # rdclient managed$/d' "$xprofile_path"
     fi
 }
 
 install_rustdesk() {
     check_ipv4_interfaces
     check_internet
-    check_dependencies
+    remove_keyboard_lines
 
     ver_tag=$(curl -fsSL https://api.github.com/repos/rustdesk/rustdesk/releases/latest | grep tag_name | cut -d '"' -f 4 | sed 's/v//' || true)
     if [ -z "$ver_tag" ]; then
@@ -328,19 +251,21 @@ install_rustdesk() {
         exit 1
     fi
 
+    prepare_apt
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Installing package..."
+    local was_active=0 was_enabled=0
+    systemctl -q is-active rustdesk 2>/dev/null && was_active=1
+    systemctl -q is-enabled rustdesk 2>/dev/null && was_enabled=1
     dpkg_out=$(mktemp)
-    if dpkg -i "$deb_dir/$deb_file" >"$dpkg_out" 2>&1; then
-        setup_keyboard
-        # The .deb's own postinst enables and starts rustdesk.service on its
-        # own; undo that here so the package is installed but not running
-        # until the user starts it manually.
-        systemctl stop rustdesk 2>/dev/null || true
-        systemctl disable rustdesk 2>/dev/null || true
+    if apt-get install -y --no-remove "$deb_dir/$deb_file" >"$dpkg_out" 2>&1; then
+        # The .deb's own postinst enables and starts rustdesk.service: a new
+        # install is left stopped, an update keeps the state it had.
+        (( was_active )) || systemctl stop rustdesk 2>/dev/null || true
+        (( was_enabled )) || systemctl disable rustdesk 2>/dev/null || true
         rm -f "$dpkg_out"
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: RustDesk $ver_tag installed"
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: service stopped; start: sudo systemctl start rustdesk"
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: start on boot: sudo systemctl enable rustdesk"
+        (( was_active )) || echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: service stopped; start: sudo systemctl start rustdesk"
+        (( was_enabled )) || echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: start on boot: sudo systemctl enable rustdesk"
     else
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: installation failed -abort" >&2
         cat "$dpkg_out" >&2
@@ -368,14 +293,12 @@ remove_rustdesk() {
     fi
 
     # apt-get purge only removes what dpkg tracks. The client also leaves
-    # per-user runtime state it creates itself (dpkg never sees it), plus
-    # the .xprofile line this script added in setup_keyboard().
+    # per-user runtime state it creates itself (dpkg never sees it).
     if [ -n "$local_user" ]; then
         user_home=$(getent passwd "$local_user" | cut -d: -f6)
         user_uid=$(id -u "$local_user" 2>/dev/null || true)
 
-        xprofile_path="$user_home/.xprofile"
-        [ -f "$xprofile_path" ] && sed -i -E '/^setxkbmap [a-z]+ # rdclient managed$/d' "$xprofile_path"
+        remove_keyboard_lines
 
         rm -rf "$user_home/.local/share/logs/RustDesk"
         [ -n "$user_uid" ] && rm -rf "/tmp/RustDesk-service" "/tmp/RustDesk-$user_uid"

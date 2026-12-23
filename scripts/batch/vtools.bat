@@ -13,9 +13,20 @@
 setlocal enabledelayedexpansion
 
 :: Checking privileges
-net session >nul 2>&1
+powershell -NoProfile -Command "if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 0 }; exit 1"
 if %errorlevel% neq 0 (
-    powershell -ExecutionPolicy Bypass -Command "Start-Process '%~f0' -Verb RunAs"
+    if "%~1"=="elevated" (
+        echo ERROR: Administrator privileges not obtained -abort
+        pause
+        exit /b 1
+    )
+    set "self=%~f0"
+    powershell -NoProfile -Command "Start-Process cmd.exe -Verb RunAs -ArgumentList ('/s /c {0}{0}{1}{0} elevated{0}' -f [char]34, $env:self)"
+    if errorlevel 1 (
+        echo ERROR: Elevation cancelled or failed -abort
+        pause
+        exit /b 1
+    )
     exit /b
 )
 
@@ -47,6 +58,14 @@ cd /d "%DIR%" || (
     exit /b 1
 )
 
+:: Run the installation, wait for a key and exit with its code
+call :main
+set "main_rc=%errorlevel%"
+echo Press any key to exit...
+pause >nul
+exit /b %main_rc%
+
+:main
 cls
 echo.
 echo Spice + VirtIO + and WinFsp Setup Starting. Wait...
@@ -91,6 +110,7 @@ echo.
 
 :: WinFSP
 echo Detecting latest WinFSP version...
+set "version="
 :: Detect version from GitHub API
 for /F "usebackq delims=" %%v in (`powershell -NoProfile -Command ^
     "try {" ^
@@ -102,6 +122,12 @@ for /F "usebackq delims=" %%v in (`powershell -NoProfile -Command ^
 
 if not defined version (
     echo Error: Could not detect the version
+    exit /b 1
+)
+set "version_bad="
+for /f "delims=v0123456789." %%c in ("%version%") do set "version_bad=1"
+if defined version_bad (
+    echo Error: Invalid WinFSP version: %version%
     exit /b 1
 )
 echo Detected version: %version%
@@ -215,21 +241,35 @@ echo.
 echo Done
 echo Reboot your system to apply changes
 echo.
-pause
 endlocal
 exit /b 0
 
-:download
+:: Download a file and report the result; a failed file is removed
 :: %1 = URL
 :: %2 = output filename
-curl -# -L -o "%~2" "%~1"
-if errorlevel 1 (
-    echo ERROR: Failed to download %~2 from %~1
-    exit /b 1
+:: returns 1 on failure, with the curl exit code in curl_error
+:download
+set "http_code="
+set "dl_size=0"
+if exist "%~2" del "%~2"
+curl --fail --location --connect-timeout 10 -# -o "%~2" -w "%%{http_code}" "%~1" > "%~2.code"
+set "curl_error=%errorlevel%"
+set /p http_code=<"%~2.code"
+del "%~2.code"
+if not defined http_code set "http_code=000"
+if exist "%~2" for %%A in ("%~2") do set "dl_size=%%~zA"
+if "%http_code:~0,1%"=="2" if %curl_error% equ 0 if %dl_size% neq 0 (
+    echo SAVED: %~2
+    exit /b 0
 )
-if not exist "%~2" (
-    echo ERROR: File %~2 not found after download attempt.
-    exit /b 1
-)
-goto :eof
+set "dl_label=HTTP_ERROR: %http_code%"
+if "%http_code:~0,1%"=="2" set "dl_label=PARTIAL:"
+if "%http_code:~0,1%"=="5" set "dl_label=BUSY: %http_code%"
+if "%http_code%"=="404" set "dl_label=BROKEN: %http_code%"
+if "%http_code%"=="410" set "dl_label=BROKEN: %http_code%"
+if %curl_error% equ 28 set "dl_label=TIMEOUT:"
+echo %dl_label% %~1
+if exist "%~2" del "%~2"
+echo ERROR: Failed to download %~2, curl code %curl_error%
+exit /b 1
 

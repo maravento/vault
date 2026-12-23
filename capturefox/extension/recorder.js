@@ -200,10 +200,11 @@ export class CaptureSession extends EventTarget {
     return this.done;
   }
   async finalize() {
+    const durationMs = this.elapsed;
     try {
       await this.pending;
       await this.store.finish(this.id, { status: this.failure ? 'failed' : 'complete',
-        durationMs: this.accumulated });
+        durationMs });
       const record = await this.store.get(this.id);
       await this.cleanup(); this.setState('idle');
       this.emit('finished', record);

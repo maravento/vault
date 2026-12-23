@@ -104,9 +104,38 @@ check_internet() {
 # FUNCTIONS
 # ------------------------------------------------------------------------------
 
+# Aborts if a new installation would overwrite existing keys or tunnels
+check_existing_config() {
+    local file
+    for file in /etc/wireguard/{private.key,public.key,wg0.conf}; do
+        if [ -e "$file" ] || [ -L "$file" ]; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: $file exists, move it -abort" >&2
+            exit 1
+        fi
+    done
+}
+
+echo ""
+echo "==== WireGuard Installation Menu ===="
+echo "1) Install WireGuard Server"
+echo "2) Install WireGuard Client"
+echo "3) Uninstall WireGuard"
+echo "4) Exit"
+read -rp "Select an option (1, 2, 3 or 4) [4]: " option
+echo ""
+if [ -z "$option" ]; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: no option selected, exit -skip"
+    option=4
+fi
+
+# Before any package is installed: a new installation writes these files
+if [[ "$option" == [12] ]] && ! command -v wg &>/dev/null; then
+    check_existing_config
+fi
+
 # dependencies
 net_checked=0
-for dep in iproute2 util-linux libc-bin coreutils sed; do
+for dep in iproute2 util-linux libc-bin coreutils sed iptables; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         if [ "$net_checked" -eq 0 ]; then
             if ! command -v ip >/dev/null 2>&1; then
@@ -361,8 +390,15 @@ PersistentKeepalive = 25 # Optional" > /etc/wireguard/wg0.conf
 
 # WireGuard Uninstaller Feature
 uninstall_wireguard() {
-        local purge_failed=0
+    local purge_failed=0 answer
     if command -v wg &> /dev/null; then
+        echo "This will delete ALL tunnels and private keys in /etc/wireguard:"
+        ls -A /etc/wireguard
+        read -rp "Do you want to continue? (y/N): " answer || answer=""
+        if ! [[ "$answer" =~ ^[Yy]$ ]]; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: uninstall cancelled -skip"
+            return 0
+        fi
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Uninstalling WireGuard..."
 
         # Stop WireGuard interface
@@ -387,9 +423,6 @@ uninstall_wireguard() {
                 return 1
         fi
 
-        # Clean up unneeded packages
-        apt autoremove -y
-
         # Delete configuration files and keys
         if ! rm -rf /etc/wireguard; then
                 echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot remove /etc/wireguard -abort" >&2
@@ -412,29 +445,15 @@ uninstall_wireguard() {
 }
 
 # ------------------------------------------------------------------------------
-# MENU
+# ACTIONS
 # ------------------------------------------------------------------------------
-
-# Options
-echo ""
-echo "==== WireGuard Installation Menu ===="
-echo "1) Install WireGuard Server"
-echo "2) Install WireGuard Client"
-echo "3) Uninstall WireGuard"
-echo "4) Exit"
-read -rp "Select an option (1, 2, 3 or 4) [4]: " option
-echo ""
-if [ -z "$option" ]; then
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: no option selected, exit -skip"
-    option=4
-fi
 
 case $option in
     1)
         install_wireguard_server || exit 1
         ;;
     2)
-        install_wireguard_client
+        install_wireguard_client || exit 1
         ;;
     3)
         uninstall_wireguard || exit 1

@@ -246,7 +246,7 @@ do_backup() {
 
 # Restore one backup chosen from the list. A new backup is made first.
 do_restore() {
-    local copies=() entries=() copy_name stamp choice confirm entry i stage
+    local copies=() entries=() copy_name stamp choice confirm entry copy_index stage
     local restore_item unit units=() netmask_prefix env_status
 
     if [[ ! -t 0 ]]; then
@@ -269,9 +269,9 @@ do_restore() {
 
     echo ""
     echo "==== Suridata Restore ===="
-    for i in "${!copies[@]}"; do
-        copy_name="$(basename "${copies[$i]}")"
-        echo "$((i + 1))) ${copy_name:7:4}-${copy_name:11:2}-${copy_name:13:2} ${copy_name:16:2}:${copy_name:18:2}:${copy_name:20:2}"
+    for copy_index in "${!copies[@]}"; do
+        copy_name="$(basename "${copies[$copy_index]}")"
+        echo "$((copy_index + 1))) ${copy_name:7:4}-${copy_name:11:2}-${copy_name:13:2} ${copy_name:16:2}:${copy_name:18:2}:${copy_name:20:2}"
     done
     while true; do
         read -r -p "Select backup [Enter cancels]: " choice || {

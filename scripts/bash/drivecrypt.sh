@@ -31,6 +31,7 @@ fi
 # REQUIREMENTS
 # ------------------------------------------------------------------------------
 
+# path for cron
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # awk is a command, not a package: check it before its first use
@@ -187,17 +188,6 @@ fi
 # ------------------------------------------------------------------------------
 
 dstpath="/home/$local_user/dcrypt"
-if [ ! -d "$dstpath" ]; then
-    sudo -u "$local_user" mkdir -p "$dstpath" || {
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot create $(basename "$dstpath") folder -abort" >&2
-        exit 1
-    }
-    chmod u+rwx,go-rwx "$dstpath" || {
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot set $(basename "$dstpath") permissions -abort" >&2
-        exit 1
-    }
-fi
-
 originpath="/home/$local_user/.local/share/Cryptomator/mnt"
 
 # ------------------------------------------------------------------------------
@@ -213,6 +203,16 @@ case "${1:-}" in
     if [ ! -d "$originpath" ]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: source folder $(basename "$originpath") not found -abort" >&2
         exit 1
+    fi
+    if ! sudo -u "$local_user" test -d "$dstpath"; then
+        sudo -u "$local_user" mkdir -p "$dstpath" || {
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot create $(basename "$dstpath") folder -abort" >&2
+            exit 1
+        }
+        sudo -u "$local_user" chmod u+rwx,go-rwx "$dstpath" || {
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot set $(basename "$dstpath") permissions -abort" >&2
+            exit 1
+        }
     fi
     sudo -u "$local_user" bindfs -n "$originpath" "$dstpath" || {
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot mount DriveCrypt -abort" >&2

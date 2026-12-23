@@ -43,7 +43,7 @@ log() {
 log "INFO: send2phone start..."
 
 # dependencies
-for dep_pkg in coreutils kdeconnect; do
+for dep_pkg in coreutils kdeconnect zenity; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep_pkg" 2>/dev/null)" != *"ok installed"* ]]; then
         log "ERROR: dependency '$dep_pkg' is not installed -abort"
         exit 1
@@ -89,30 +89,15 @@ elif [ "${#phone_ids[@]}" -eq 1 ]; then
     phone_id="${phone_ids[0]}"
     log "INFO: sending to device $phone_id"
 else
-    send_files=()
-    for file in "${files[@]}"; do
-        base="$(basename -- "$file")"
-        if [ -d "$file" ]; then
-            log "WARNING: directory skipped: $base -alert"
-        elif [ ! -f "$file" ]; then
-            log "WARNING: file not found: $base -alert"
-        else
-            send_files+=("$file")
-        fi
-    done
-    if [ "${#send_files[@]}" -eq 0 ]; then
-        log "ERROR: no existing files selected for sending -abort"
+    phone_id="$(kdeconnect-cli -a --id-name-only 2>/dev/null \
+        | awk '{ id = $1; sub(/^[^ ]+ /, ""); print id; print }' \
+        | zenity --list --title="Send to phone" --text="Select a device:" \
+            --column="ID" --column="Device" --hide-column=1 2>/dev/null)"
+    if [ -z "$phone_id" ]; then
+        log "INFO: KDE Connect send request was not confirmed"
         exit 1
     fi
-    kdeconnect-handler "${send_files[@]}" >/dev/null 2>&1
-    handler_rc=$?
-    if [ "$handler_rc" -ne 0 ]; then
-        log "INFO: KDE Connect send request was not confirmed"
-        exit "$handler_rc"
-    fi
-    log "INFO: KDE Connect accepted ${#send_files[@]} files for sending"
-    log "INFO: send2phone done"
-    exit 0
+    log "INFO: sending to device $phone_id"
 fi
 
 # ------------------------------------------------------------------------------

@@ -13,6 +13,9 @@
 # COMMAND               ACTION
 # sudo bash sslbump.sh  Run (no arguments)
 #
+# NOTE:
+# After editing squid.conf, restart Squid: sudo systemctl restart squid
+#
 ################################################################################
 
 set -uo pipefail
@@ -160,60 +163,16 @@ for dep in openssl ca-certificates systemd util-linux iproute2 libc-bin coreutil
     fi
 done
 
-# Function: Remove regular squid and install squid-openssl
-remove_and_install_squid_openssl() {
+# Function: Install squid-openssl; APT replaces a plain squid and keeps its files
+install_squid_openssl() {
     check_ipv4_interfaces
     check_internet
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Backing up /etc/squid..."
-    BACKUP_DIR=$(mktemp -d /tmp/squid.etc.bak.XXXXXX) || {
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot create Squid backup directory -abort" >&2
-        exit 1
-    }
-    if [ -d /etc/squid ] && ! cp -a /etc/squid/. "$BACKUP_DIR/"; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot back up Squid configuration -abort" >&2
-        exit 1
-    fi
-
-    echo "This will purge Squid packages and remove configuration, cache and logs"
-    echo "Configuration backup: $BACKUP_DIR"
-    read -rp "Confirm Squid purge? (yes/no) [no]: " confirm_purge
-    if [[ "$confirm_purge" != "yes" ]]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Squid purge cancelled -skip"
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: sslbump done"
-        exit 0
-    fi
-
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Removing old squid..."
-    apt purge -y 'squid*' &>/dev/null || {
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot purge Squid packages -abort" >&2
-        exit 1
-    }
-    rm -rf /var/spool/squid* /var/log/squid* /etc/squid
-    rm -f "$CA_CERT_D/squid_proxyCA.crt"
-
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Installing squid-openssl..."
-    retry_cmd "update package lists" apt update || { echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: apt update failed -abort" >&2; exit 1; }
-    retry_cmd "install packages" apt install -y squid-openssl squid-langpack squid-common squidclient squid-purge || {
+    retry_cmd "update package lists" apt-get update || { echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: apt update failed -abort" >&2; exit 1; }
+    retry_cmd "install packages" apt-get install -y -o Dpkg::Options::=--force-confold \
+        squid-openssl squid-langpack squid-common || {
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: Failed to install squid-openssl packages -abort" >&2
         exit 1
     }
-
-    # Restore previous configuration
-    if [ -d "$BACKUP_DIR" ]; then
-        if ! { mkdir -p /etc/squid && cp -a "$BACKUP_DIR/." /etc/squid/; }; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot restore Squid configuration -abort" >&2
-            echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: backup kept at: $BACKUP_DIR" >&2
-            exit 1
-        fi
-    fi
-
-    if ! { mkdir -p /var/log/squid &&
-        touch /var/log/squid/{access,cache,store,deny}.log &&
-        chown -R proxy:proxy /var/log/squid; }; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot prepare Squid logs -abort" >&2
-        exit 1
-    fi
-
     systemctl enable squid.service || {
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot enable squid.service -abort" >&2
         exit 1
@@ -309,22 +268,14 @@ ssl_bump_setup() {
 # Check if squid is installed
 if ! package_installed squid && ! package_installed squid-openssl; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Squid is not installed. Installing squid-openssl..."
-    check_ipv4_interfaces
-    check_internet
-    # Only install squid-openssl if it's not installed
-    retry_cmd "update package lists" apt update || { echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: apt update failed -abort" >&2; exit 1; }
-    retry_cmd "install packages" apt install -y squid-openssl squid-langpack squid-common squidclient squid-purge || {
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: Failed to install squid-openssl packages -abort" >&2
-        exit 1
-    }
+    install_squid_openssl
 elif package_installed squid-openssl; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: squid-openssl already installed -skip"
 else
     echo "Squid without SSL support detected"
     read -rp "Do you want to install squid with SSL support (squid-openssl)? (yes/no): " answer
     if [[ "$answer" =~ ^[Yy][Ee]?[Ss]$ ]]; then
-        # If squid without SSL is detected, remove it and reinstall squid-openssl
-        remove_and_install_squid_openssl
+        install_squid_openssl
     else
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: aborted by user"
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: sslbump done"

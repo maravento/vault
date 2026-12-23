@@ -23,14 +23,24 @@
 setlocal enabledelayedexpansion
 
 REM Checking privileges
-net session >nul 2>&1
+powershell -NoProfile -Command "if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 0 }; exit 1"
 if %errorlevel% neq 0 (
-    powershell -ExecutionPolicy Bypass -Command "Start-Process '%~f0' -Verb RunAs"
+    if "%~1"=="elevated" (
+        echo ERROR: Administrator privileges not obtained -abort
+        pause
+        exit /b 1
+    )
+    set "self=%~f0"
+    powershell -NoProfile -Command "Start-Process cmd.exe -Verb RunAs -ArgumentList ('/s /c {0}{0}{1}{0} elevated{0}' -f [char]34, $env:self)"
+    if errorlevel 1 (
+        echo ERROR: Elevation cancelled or failed -abort
+        pause
+        exit /b 1
+    )
     exit /b
 )
 
 :: chcp 65001 >nul
-set "psScriptPath=%USERPROFILE%\Desktop\smb1.ps1"
 
 echo.
 echo ==== SMB Configuration Menu ====
@@ -60,45 +70,54 @@ goto :invalid
 
 :1
 REM Activate SMB signing
-reg add "HKLM\System\CurrentControlSet\services\LanmanWorkstation\Parameters" /v "RequireSecuritySignature" /t REG_DWORD /d 1 /f >nul 2>&1
-reg add "HKLM\System\CurrentControlSet\services\LanmanServer\Parameters" /v "RequireSecuritySignature" /t REG_DWORD /d 1 /f >nul 2>&1
-reg add "HKLM\System\CurrentControlSet\services\LanmanServer\Parameters" /v "EnableSecuritySignature" /t REG_DWORD /d 1 /f >nul 2>&1
+call :set_signing 1
+if errorlevel 1 goto smbfail
 echo SMB signing completed
 echo Reboot to apply changes
 goto end
 
 :2
 REM SMB signing restored
-reg add "HKLM\System\CurrentControlSet\services\LanmanWorkstation\Parameters" /v "RequireSecuritySignature" /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKLM\System\CurrentControlSet\services\LanmanServer\Parameters" /v "RequireSecuritySignature" /t REG_DWORD /d 0 /f >nul 2>&1
-reg add "HKLM\System\CurrentControlSet\services\LanmanServer\Parameters" /v "EnableSecuritySignature" /t REG_DWORD /d 0 /f >nul 2>&1
+call :set_signing 0
+if errorlevel 1 goto smbfail
 echo SMB signing restored
 echo Reboot to apply changes
 goto end
 
+:set_signing
+reg add "HKLM\System\CurrentControlSet\services\LanmanWorkstation\Parameters" /v "RequireSecuritySignature" /t REG_DWORD /d %1 /f >nul 2>&1
+if errorlevel 1 exit /b 1
+reg add "HKLM\System\CurrentControlSet\services\LanmanServer\Parameters" /v "RequireSecuritySignature" /t REG_DWORD /d %1 /f >nul 2>&1
+if errorlevel 1 exit /b 1
+reg add "HKLM\System\CurrentControlSet\services\LanmanServer\Parameters" /v "EnableSecuritySignature" /t REG_DWORD /d %1 /f >nul 2>&1
+if errorlevel 1 exit /b 1
+exit /b 0
+
 :3
 REM disables mandatory SMB signing and enables insecure guest access in the Windows SMB client
-powershell Set-SmbClientConfiguration -RequireSecuritySignature $false -Confirm:$false
-powershell Set-SmbClientConfiguration -EnableInsecureGuestLogons $true -Confirm:$false
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Set-SmbClientConfiguration -RequireSecuritySignature $false -EnableInsecureGuestLogons $true -Confirm:$false -ErrorAction Stop"
+if errorlevel 1 goto smbfail
 echo Successful setup
 echo Reboot to apply changes
 goto end
 
+:smbfail
+echo ERROR: Could not apply all SMB changes
+goto end
+
 :4
-REM Create the PowerShell file to activate SMB1
-echo Enable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart > "%psScriptPath%"
-call :RestartSMBService
-exit /b
+set "smb1_action=Enable"
+goto RestartSMBService
 
 :5
-REM Create the PowerShell file to deactivate SMB1
-echo Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart > "%psScriptPath%"
-call :RestartSMBService
-exit /b
+set "smb1_action=Disable"
 
 :RestartSMBService
-REM Run the PowerShell file
-powershell -ExecutionPolicy Bypass -File "%psScriptPath%" >nul 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -Command "%smb1_action%-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart -ErrorAction Stop" >nul
+if errorlevel 1 (
+    echo ERROR: Could not change SMB1
+    goto end
+)
 REM Pause before restarting the "Server" service
 timeout /t 5 >nul
 REM LanmanServer
@@ -123,12 +142,9 @@ for /l %%i in (1,1,3) do (
 )
 echo Failed to restart LanmanServer service. Please restart the service manually
 :cleanup
-REM Delete the PowerShell file
-if exist "%psScriptPath%" del "%psScriptPath%"
 echo SMB1 completed
 echo Reboot to apply changes
 goto end
-exit /b
 
 :invalid
 REM Invalid choice

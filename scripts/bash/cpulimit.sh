@@ -124,6 +124,25 @@ _pid_is_cpulimit() {
     [[ -n "$pid" && "$pid" =~ $UH_UINT ]] || return 1
     [[ "$(cat "/proc/$pid/comm" 2>/dev/null)" == "cpulimit" ]]
 }
+
+# Prints the PIDs whose listed name or command is the program
+find_program() {
+    {
+        pgrep -x -- "$program_re"
+        pgrep -f "^(/[^[:space:]]*/)?$program_re([[:space:]]|$)"
+    } 2>/dev/null | sort -un
+}
+
+# Stops the cpulimit of a PID and waits until it ends; returns 1 if it does not
+remove_limit() {
+    local limit_re="^cpulimit -l [0-9]+ -p $1\$" tries=50
+    pkill -f "$limit_re" || return 0
+    while pgrep -f "$limit_re" >/dev/null; do
+        ((tries--)) || return 1
+        sleep 0.1
+    done
+}
+
 start_limit() {
     # prevent overlapping runs
     script_lock="/var/lock/$(basename "$0" .sh).lock"
@@ -154,12 +173,12 @@ start_limit() {
     program_re="${program_name//./\\.}"
 
     # Verify process exists
-    if ! pgrep -f "^(/[^[:space:]]*/)?$program_re([[:space:]]|$)" &>/dev/null; then
+    if [ -z "$(find_program)" ]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: no running process for '$program_name' -abort" >&2
         exit 1
     fi
 
-    pid_count=$(pgrep -f "^(/[^[:space:]]*/)?$program_re([[:space:]]|$)" | wc -l)
+    pid_count=$(find_program | wc -l)
     echo "Found $pid_count process(es) matching '$program_name'"
 
     # CPU %
@@ -175,11 +194,15 @@ start_limit() {
     # Apply cpulimit to each matching PID
     >> /run/cpulimit_managed.pid
     while IFS= read -r pid; do
+        if ! remove_limit "$pid"; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: previous limit still active (PID: $pid) -abort" >&2
+            exit 1
+        fi
         cpulimit -l "$cpu_limit" -p "$pid" >/dev/null 200>&- &
         cpulimit_pid=$!
         echo "$cpulimit_pid" >> /run/cpulimit_managed.pid
         echo "$cpu_limit% CPU limit applied to '$program_name' (PID: $pid, cpulimit PID: $cpulimit_pid)"
-    done < <(pgrep -f "^(/[^[:space:]]*/)?$program_re([[:space:]]|$)")
+    done < <(find_program)
 }
 
 status_limit() {

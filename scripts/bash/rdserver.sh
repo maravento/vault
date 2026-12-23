@@ -173,16 +173,20 @@ check_dependencies() {
     fi
 }
 
+# The packages start both services as root: stop them and set their user
 ensure_service_user() {
+    systemctl stop rustdesk-hbbs.service rustdesk-hbbr.service
     if ! id "$rd_user" &>/dev/null; then
         useradd --system --no-create-home --shell /usr/sbin/nologin "$rd_user"
     fi
     mkdir -p "$rd_data_dir" "$rd_log_dir"
     chown -R "$rd_user:$rd_user" "$rd_data_dir" "$rd_log_dir"
+    sed -i -e "s#^User=.*#User=${rd_user}#" -e "s#^Group=.*#Group=${rd_user}#" "$hbbs_unit" "$hbbr_unit"
+    systemctl daemon-reload
 }
 
-# Rewrite ExecStart/User/Group on both units using $relay_host (must be set)
-# and restart the services. Safe to re-run: each sed replaces the whole line.
+# Rewrite ExecStart on hbbs using $relay_host (must be set) and restart the
+# services. Safe to re-run: sed replaces the whole line.
 patch_units() {
     if [ -z "${relay_host:-}" ]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: relay_host is not set, cannot configure services -skip"
@@ -190,13 +194,7 @@ patch_units() {
     fi
 
     sed -i "s#^ExecStart=.*#ExecStart=/usr/bin/hbbs -r ${relay_host}#" "$hbbs_unit"
-    sed -i "s#^User=.*#User=${rd_user}#" "$hbbs_unit"
-    sed -i "s#^Group=.*#Group=${rd_user}#" "$hbbs_unit"
-
-    sed -i "s#^User=.*#User=${rd_user}#" "$hbbr_unit"
-    sed -i "s#^Group=.*#Group=${rd_user}#" "$hbbr_unit"
-
-    systemctl daemon-reload
+    ensure_service_user
     systemctl enable rustdesk-hbbs.service rustdesk-hbbr.service >/dev/null 2>&1 || true
     systemctl restart rustdesk-hbbs.service rustdesk-hbbr.service
 }
@@ -324,11 +322,17 @@ remove_server() {
         return
     fi
 
+    # The package deletes the key when it is purged: ask before removing it
+    local purge_option=""
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: this invalidates key for ALL connected clients"
+    read -rp "Also delete server data (key) at $rd_data_dir? (y/n): " user_response || user_response=""
+    [[ "$user_response" =~ ^[Yy]$ ]] && purge_option="--purge"
+
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Removing RustDesk Server..."
     systemctl stop rustdesk-hbbs.service rustdesk-hbbr.service 2>/dev/null || true
 
     apt_out=$(mktemp)
-    if apt-get remove --purge -y rustdesk-server-hbbs rustdesk-server-hbbr >"$apt_out" 2>&1; then
+    if apt-get remove $purge_option -y rustdesk-server-hbbs rustdesk-server-hbbr >"$apt_out" 2>&1; then
         rm -f "$apt_out"
     else
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: failed to remove RustDesk Server -abort" >&2
@@ -337,9 +341,7 @@ remove_server() {
         exit 1
     fi
 
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: this invalidates key for ALL connected clients"
-    read -rp "Also delete server data (key) at $rd_data_dir? (y/n): " user_response
-    if [[ "$user_response" =~ ^[Yy]$ ]]; then
+    if [ -n "$purge_option" ]; then
         rm -rf "$rd_data_dir" "$rd_log_dir" "$conf_dir"
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: server data removed"
     fi

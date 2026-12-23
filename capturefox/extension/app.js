@@ -129,7 +129,7 @@ document.querySelectorAll('[data-view]').forEach(button => button.addEventListen
   document.querySelectorAll('[data-panel]').forEach(panel => panel.hidden = panel.dataset.panel !== button.dataset.view);
   document.querySelectorAll('[data-view]').forEach(item => {
     item.classList.toggle('active', item === button);
-    item.setAttribute('aria-selected', String(item === button));
+    item.ariaCurrent = item === button ? 'page' : null;
   });
 }));
 [...document.querySelectorAll('[data-view]')]

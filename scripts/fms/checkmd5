@@ -44,15 +44,20 @@ fi
 # FUNCTIONS
 # ------------------------------------------------------------------------------
 
+# Function to show file names literally in zenity, which reads text as markup
+escape_markup() {
+    printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g'
+}
+
 # Function to show error and exit
 show_error() {
-    zenity --error --title="MD5 Verification" --text="$1"
+    zenity --error --title="MD5 Verification" --text="$(escape_markup "$1")"
     exit 1
 }
 
 # Function to show info
 show_info() {
-    zenity --info --title="MD5 Verification" --text="$1"
+    zenity --info --title="MD5 Verification" --text="$(escape_markup "$1")"
 }
 
 # ------------------------------------------------------------------------------
@@ -99,7 +104,7 @@ checksum_file="${original_file}.md5"
 if [ ! -f "$checksum_file" ]; then
     zenity --info \
            --title="MD5 Verification" \
-           --text="Checksum file not found:\n$(basename "$checksum_file")\n\nPlease select the .md5 checksum file manually."
+           --text="Checksum file not found:\n$(escape_markup "$(basename "$checksum_file")")\n\nPlease select the .md5 checksum file manually."
 
     checksum_file=$(zenity --file-selection \
                            --title="Select the .md5 checksum file for: $original_filename" \
@@ -138,7 +143,8 @@ else
     checksum_dir=$(dirname "$checksum_file")
     target_path=$(realpath -e "$original_file" 2>/dev/null)
     hash=""
-    while IFS= read -r line; do
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
         [ -z "$line" ] && continue
         line_file="${line#* }"
         line_file="${line_file# }"
@@ -173,7 +179,7 @@ echo "90" ; echo "# Comparing checksums..." ; sleep 0.3
 echo "100" ; echo "# Complete!"
 ) | zenity --progress \
            --title="MD5 Verification" \
-           --text="Verifying: $original_filename" \
+           --text="Verifying: $(escape_markup "$original_filename")" \
            --percentage=0 \
            --auto-close \
            --no-cancel &

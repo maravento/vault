@@ -159,122 +159,187 @@ show_current_module() {
     lspci -k | grep -A 2 -i ethernet | grep -i 'kernel driver'
 }
 
-# Function to install r8168 driver
-install_r8168() {
-    if lsmod | grep -q '^r8168'; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: r8168 already active -skip"
+block_file="/etc/modprobe.d/blacklist-r8169.conf"
+nics_before=""
+block_before=""
+new_package=""
+
+# Answers whether a package is installed
+package_installed() {
+    [[ "$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null)" == *"ok installed"* ]]
+}
+
+# Shows the driver that controls a card, or none
+nic_driver() {
+    local link
+    link=$(readlink "/sys/bus/pci/devices/$1/driver") || link="none"
+    echo "${link##*/}"
+}
+
+# Lists each Realtek Ethernet card: PCI address and current driver
+list_nics() {
+    local device driver
+    for device in /sys/bus/pci/devices/*; do
+        [[ "$(cat "$device/class")" == 0x0200* ]] || continue
+        driver=$(nic_driver "${device##*/}")
+        case "$driver" in
+            r8169|r8168|r8125) ;;
+            none) [ "$(cat "$device/vendor")" = "0x10ec" ] || continue ;;
+            *) continue ;;
+        esac
+        echo "${device##*/} $driver"
+    done
+}
+
+# Moves a card to a loaded driver and checks that the driver took it
+bind_nic() {
+    local address="$1" driver="$2" current
+    current=$(nic_driver "$address")
+    [ "$current" != "$driver" ] || return 0
+    if [ "$current" != "none" ]; then
+        echo "$address" > "/sys/bus/pci/drivers/$current/unbind"
+    fi
+    if [ "$driver" != "none" ]; then
+        echo "$address" > "/sys/bus/pci/drivers/$driver/bind"
+    fi
+    [ "$(nic_driver "$address")" = "$driver" ]
+} 2>/dev/null
+
+# Applies the module configuration to the next boot
+update_boot() {
+    depmod -a && update-initramfs -u
+}
+
+# Saves the state that a failed change must recover
+save_state() {
+    nics_before=$(list_nics)
+    if [ -z "$nics_before" ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: no Realtek NIC -abort" >&2
+        exit 1
+    fi
+    block_before=$(cat "$block_file" 2>/dev/null)
+}
+
+# Recovers drivers, block and package, network first, and exits with error
+abort_change() {
+    local address driver
+    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: $1 -alert" >&2
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: recovering the previous state..."
+
+    while read -r address driver; do
+        [ "$driver" = "none" ] || modprobe "$driver"
+        if ! bind_nic "$address" "$driver"; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: $address is not using $driver -alert" >&2
+        fi
+    done <<< "$nics_before"
+
+    if [ -n "$block_before" ]; then
+        printf '%s\n' "$block_before" > "$block_file"
+    else
+        rm -f "$block_file"
+    fi
+
+    if [ -n "$new_package" ]; then
+        modprobe -r "${new_package%-dkms}" 2>/dev/null
+        if ! apt-get purge -y "$new_package"; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot remove $new_package -alert" >&2
+        fi
+    fi
+
+    if ! update_boot; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot update initramfs -alert" >&2
+    fi
+    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: driver not changed -abort" >&2
+    exit 1
+}
+
+# Function to install a proprietary driver: r8168 or r8125
+install_driver() {
+    local driver="$1" address current
+    if [ "$driver" = "r8125" ] && ! lspci | grep -i 'RTL8125' >/dev/null; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: no RTL8125 NIC -abort" >&2
+        exit 1
+    fi
+
+    save_state
+    if [[ "$nics_before" == *" $driver"* ]]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: $driver already active -skip"
         return 0
     fi
 
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Installing and configuring 'r8168' driver..."
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Installing and configuring '$driver' driver..."
     check_ipv4_interfaces
     check_internet
     if ! retry_cmd "update package lists" apt-get -qq update; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot update package lists -abort" >&2
         exit 1
     fi
-    if ! retry_cmd "install packages" apt-get install -y r8168-dkms; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot install r8168-dkms -abort" >&2
-        exit 1
+
+    package_installed "$driver-dkms" || new_package="$driver-dkms"
+    if ! retry_cmd "install packages" apt-get install -y "$driver-dkms"; then
+        abort_change "cannot install $driver-dkms"
+    fi
+    # The network may drop while it changes: a closed session must not stop it
+    trap '' HUP INT TERM
+    modprobe "$driver" || abort_change "cannot load $driver"
+
+    while read -r address current; do
+        case "$current" in
+            r8169) bind_nic "$address" "$driver" || abort_change "$address needs r8169" ;;
+            none) bind_nic "$address" "$driver" ;;
+        esac
+    done <<< "$nics_before"
+    if [[ "$(list_nics)" != *" $driver"* ]]; then
+        abort_change "no NIC works with $driver"
     fi
 
-    update-initramfs -u
-    depmod -a
-
-    if ! grep -qF 'blacklist r8169' /etc/modprobe.d/blacklist-r8169.conf 2>/dev/null; then
-        echo "blacklist r8169" >> /etc/modprobe.d/blacklist-r8169.conf
+    if ! grep -sxF 'blacklist r8169' "$block_file" >/dev/null; then
+        echo "blacklist r8169" >> "$block_file" || abort_change "cannot block r8169"
     fi
-
-    if lsmod | grep -q '^r8169'; then
-        modprobe -r r8169 2>/dev/null
-    fi
-    modprobe r8168
-
-    if lsmod | grep -q '^r8168'; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: r8168 installed and in use"
-    else
-        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: r8168 not active; reboot and retry -alert"
-    fi
+    update_boot || abort_change "cannot update initramfs"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: $driver installed and in use"
 }
 
 # Function to restore r8169 driver
 restore_r8169() {
-    if lsmod | grep -q '^r8169'; then
+    local address current realtek_pkg packages=()
+    for realtek_pkg in r8168-dkms r8125-dkms; do
+        ! package_installed "$realtek_pkg" || packages+=("$realtek_pkg")
+    done
+
+    save_state
+    if [[ "$nics_before" == *" r8169"* && "$nics_before" != *" r8168"* && "$nics_before" != *" r8125"* ]] \
+        && [ ! -e "$block_file" ] && [ "${#packages[@]}" -eq 0 ]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: r8169 already active -skip"
         return 0
     fi
 
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Restoring 'r8169' driver..."
-    rm -f /etc/modprobe.d/blacklist-r8169.conf
-
-    for realtek_mod in r8168 r8125; do
-        if lsmod | grep -q "^$realtek_mod"; then
-            modprobe -r "$realtek_mod" 2>/dev/null
+    trap '' HUP INT TERM
+    modprobe r8169 || abort_change "cannot load r8169"
+    while read -r address current; do
+        if ! bind_nic "$address" r8169 && [ "$current" != "none" ]; then
+            abort_change "$address needs $current"
         fi
-    done
+    done <<< "$nics_before"
+    if [[ "$(list_nics)" != *" r8169"* ]]; then
+        abort_change "no NIC works with r8169"
+    fi
 
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Removing Realtek DKMS packages..."
-    for realtek_pkg in r8168-dkms r8125-dkms; do
-        if dpkg -s "$realtek_pkg" &>/dev/null && ! apt-get purge -y "$realtek_pkg"; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot remove $realtek_pkg -abort" >&2
+    rm -f "$block_file" || abort_change "cannot unblock r8169"
+    update_boot || abort_change "cannot update initramfs"
+
+    if [ "${#packages[@]}" -gt 0 ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Removing Realtek DKMS packages..."
+        for realtek_pkg in "${packages[@]}"; do
+            modprobe -r "${realtek_pkg%-dkms}" 2>/dev/null
+        done
+        if ! apt-get purge -y "${packages[@]}" || ! update_boot; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: r8169 in use; DKMS removal failed -abort" >&2
             exit 1
         fi
-    done
-
-    update-initramfs -u
-    depmod -a
-
-    modprobe r8169
-
-    if lsmod | grep -q '^r8169'; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: r8169 restored and in use"
-    else
-        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: r8169 not active; reboot and retry -alert"
     fi
-}
-
-# Function to install r8125 driver
-install_r8125() {
-    # Detect RTL8125 chipset
-    if ! lspci | grep -i 'RTL8125' >/dev/null; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: no RTL8125 NIC -abort" >&2
-        exit 1
-    fi
-
-    if lsmod | grep -q '^r8125'; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: r8125 already active -skip"
-        return 0
-    fi
-
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Installing and configuring 'r8125' driver..."
-    check_ipv4_interfaces
-    check_internet
-    if ! retry_cmd "update package lists" apt-get -qq update; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot update package lists -abort" >&2
-        exit 1
-    fi
-    if ! retry_cmd "install packages" apt-get install -y r8125-dkms; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot install r8125-dkms -abort" >&2
-        exit 1
-    fi
-
-    update-initramfs -u
-    depmod -a
-
-    if ! grep -qF 'blacklist r8169' /etc/modprobe.d/blacklist-r8169.conf 2>/dev/null; then
-        echo "blacklist r8169" >> /etc/modprobe.d/blacklist-r8169.conf
-    fi
-
-    if lsmod | grep -q '^r8169'; then
-        modprobe -r r8169 2>/dev/null
-    fi
-    modprobe r8125
-
-    if lsmod | grep -q '^r8125'; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: r8125 installed and in use"
-    else
-        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: r8125 not active; reboot and retry -alert"
-    fi
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: r8169 restored and in use"
 }
 
 # ------------------------------------------------------------------------------
@@ -302,9 +367,9 @@ while true; do
     fi
 
     case $option in
-        1) install_r8168; break ;;
+        1) install_driver r8168; break ;;
         2) restore_r8169; break ;;
-        3) install_r8125; break ;;
+        3) install_driver r8125; break ;;
         4) break ;;
         *) echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: invalid option -retry"; continue ;;
     esac

@@ -94,6 +94,7 @@ log() {
 # validation - one variable per thing validated; use directly with =~
 UH_IPV4='^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])$'
 UH_UINT='^(0|[1-9][0-9]*)$'
+UH_UUID='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 UH_FQDN='^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$'
 
 # ------------------------------------------------------------------------------
@@ -208,12 +209,13 @@ _pid_is_tunnel() {
     return 1
 }
 
-# Deletes the DNS record for $1 (hostname) via the Cloudflare API.
+# Deletes the DNS record for $1 (hostname) via the Cloudflare API, only if it
+# is a CNAME to tunnel $2 (UUID).
 # Requires the 'token_cloudflare' variable (Zone:DNS:Edit) set above. Never
 # aborts the caller: missing token, missing zone, or missing record are all
 # reported and skipped.
 delete_dns_record() {
-    local tunnel_hostname="$1"
+    local tunnel_hostname="$1" tunnel_id="$2"
 
     if [[ -z "$tunnel_hostname" ]]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: no hostname in config, DNS deletion -skip"
@@ -224,6 +226,11 @@ delete_dns_record() {
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: token_cloudflare not set, DNS deletion -skip"
         printf 'DNS record: %s\n' "$tunnel_hostname"
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: remove the DNS record in Cloudflare dashboard"
+        return 0
+    fi
+
+    if [[ ! "$tunnel_id" =~ $UH_UUID ]]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: no tunnel UUID in config, DNS deletion -skip"
         return 0
     fi
 
@@ -255,17 +262,17 @@ delete_dns_record() {
     fi
 
     local records_response
-    records_response=$(curl -sf -X GET "https://api.cloudflare.com/client/v4/zones/${zone_id}/dns_records?name=${tunnel_hostname}" \
+    records_response=$(curl -sf -X GET "https://api.cloudflare.com/client/v4/zones/${zone_id}/dns_records?type=CNAME&name=${tunnel_hostname}" \
         -H @- -H "Content-Type: application/json" <<< "Authorization: Bearer $api_token") || {
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: could not query DNS records for '$tunnel_hostname', skipping -skip"
         return 0
     }
 
     local record_id
-    record_id=$(echo "$records_response" | awk 'match($0,/"id":"[a-f0-9]+"/){print substr($0,RSTART+6,RLENGTH-7); exit}')
+    record_id=$(echo "$records_response" | awk -v target="\"content\":\"${tunnel_id}.cfargotunnel.com\"" 'index($0,"\"type\":\"CNAME\"") && index($0,target) && match($0,/"id":"[a-f0-9]+"/){print substr($0,RSTART+6,RLENGTH-7); exit}' RS='}')
 
     if [[ -z "$record_id" ]]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: no DNS record for '$tunnel_hostname' -skip"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: no DNS record to this tunnel: $tunnel_hostname -skip"
         return 0
     fi
 
@@ -329,16 +336,19 @@ start_tunnel() {
     local new_pid=$!
     echo "$new_pid" > "$pid_file"
 
-    local retries=10
-    while [[ $retries -gt 0 ]]; do
+    # check for 5 seconds that the process keeps running; the connection to
+    # Cloudflare is not checked
+    local checks=5
+    while [[ $checks -gt 0 ]]; do
         sleep 1
-        if _pid_is_valid "$new_pid" && kill -0 "$new_pid" 2>/dev/null; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: tunnel '$tunnel_name' started (PID $new_pid)"
-            echo "Log file: ${log_file/#$USER_HOME/\~}"
-            return 0
-        fi
-        ((retries--))
+        kill -0 "$new_pid" 2>/dev/null || break
+        ((checks--))
     done
+    if [[ $checks -eq 0 ]]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: tunnel '$tunnel_name' started (PID $new_pid)"
+        echo "Log file: ${log_file/#$USER_HOME/\~}"
+        return 0
+    fi
 
     echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: failed to start tunnel '$tunnel_name' -alert"
     tail -20 "$log_file"
@@ -552,18 +562,25 @@ create_tunnel() {
 
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: config created: $(basename "$config_file")"
 
-    local do_route
+    local do_route setup_rc=0
     read -r -p "Route DNS '$tunnel_hostname' to this tunnel now? (y/n): " do_route
     if [[ "$do_route" =~ ^[Yy]$ ]]; then
-        "$CLOUDFLARED_BIN" tunnel route dns "$tunnel_name" "$tunnel_hostname"
+        if ! "$CLOUDFLARED_BIN" tunnel route dns "$tunnel_name" "$tunnel_hostname"; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: DNS route failed: $tunnel_hostname -alert"
+            setup_rc=1
+        fi
     fi
 
     local do_start
     read -r -p "Start tunnel '$tunnel_name' now? (y/n): " do_start
     if [[ "$do_start" =~ ^[Yy]$ ]]; then
-        start_tunnel "$tunnel_name"
+        start_tunnel "$tunnel_name" || setup_rc=1
     fi
 
+    if [[ $setup_rc -ne 0 ]]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: tunnel '$tunnel_name' setup incomplete -alert"
+        return 1
+    fi
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: tunnel '$tunnel_name' setup complete"
 }
 
@@ -593,11 +610,11 @@ start_multiple_tunnels() {
     done
     echo ""
 
-    local answer
+    local answer failed=0
     for tunnel in "${tunnels[@]}"; do
         read -r -p "Start tunnel '$tunnel'? (y/n): " answer
         if [[ "$answer" =~ ^[Yy]$ ]]; then
-            start_tunnel "$tunnel"
+            start_tunnel "$tunnel" || failed=1
             echo ""
         else
             echo "Skipping tunnel '$tunnel'"
@@ -605,10 +622,17 @@ start_multiple_tunnels() {
         fi
     done
 
+    if [[ $failed -ne 0 ]]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: some tunnels did not start -alert"
+        return 1
+    fi
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: tunnel startup completed"
 }
 
+# Returns 1 if it fails before starting any tunnel, 2 if one or more tunnels
+# fail to start: autostart is kept only in the second case
 startall_tunnels() {
+    local failed=0
     check_ipv4_interfaces
     if ! preflight_check; then
         return 1
@@ -633,9 +657,13 @@ startall_tunnels() {
                 rm -f "$pid_file"
             fi
         fi
-        start_tunnel "$tunnel"
+        start_tunnel "$tunnel" || failed=1
         sleep 5
     done
+    if [[ $failed -ne 0 ]]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: some tunnels did not start -alert"
+        return 2
+    fi
 }
 
 status_all_tunnels() {
@@ -738,7 +766,7 @@ delete_tunnel() {
         fi
     fi
 
-    delete_dns_record "$tunnel_hostname"
+    delete_dns_record "$tunnel_hostname" "$tunnel_id"
 
     rm -f "$config_file" "$CONFIG_DIR/${tunnel_name}.pid" "$CONFIG_DIR/${tunnel_name}.log"
     [[ -n "$tunnel_id" ]] && rm -f "$CONFIG_DIR/${tunnel_id}.json"
@@ -807,7 +835,7 @@ case "$ACTION" in
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: script $(basename "$0") is already running -abort" >&2
             exit 1
         fi
-        start_multiple_tunnels
+        start_multiple_tunnels || exit "$?"
         ;;
     --startall)
         # prevent overlapping runs
@@ -818,15 +846,19 @@ case "$ACTION" in
             exit 1
         fi
         script_path=$(realpath "$0")
-        startall_tunnels
+        start_rc=0
+        startall_tunnels || start_rc=$?
+        [[ $start_rc -eq 1 ]] && exit 1
         if ! crontab -l 2>/dev/null | grep -qF "$script_path"; then
-            (crontab -l 2>/dev/null; echo "@reboot $script_path --startall") | crontab -
+            cron_entry="@reboot /bin/bash \"$script_path\" --startall"
+            (crontab -l 2>/dev/null; echo "$cron_entry") | crontab -
             pkill -HUP -x crond 2>/dev/null || pkill -HUP -x cron 2>/dev/null || true
             echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: autostart enabled in crontab"
-            echo "Entry: @reboot $script_path --startall"
+            echo "Entry: $cron_entry"
         else
             echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: autostart entry already exists in crontab -skip"
         fi
+        [[ $start_rc -eq 0 ]] || exit 1
         ;;
     --stop)
         stop_all_tunnels

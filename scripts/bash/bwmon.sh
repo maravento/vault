@@ -16,8 +16,8 @@
 # COMMAND             ACTION
 # sudo bash bwmon.sh  Run (no arguments)
 #
-# Add this script to your crontab to run periodically, e.g. every 30 minutes:
-# */30 * * * * /path_to/bwmon.sh
+# Add this script to the root crontab to run periodically, e.g. every 30 minutes:
+# */30 * * * * /bin/bash /path_to/bwmon.sh
 #
 # LOG: /var/log/bwmon.log
 #

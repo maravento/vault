@@ -24,6 +24,7 @@
 # Prefer NetworkManager for Wi-Fi profiles or roaming.
 # Prefer systemd-networkd for Ethernet-only hosts managed through Netplan.
 # The --networkd action configures only Ethernet interfaces.
+# It stops without changes when the host has a VLAN interface.
 #
 # WARNING:
 # --networkd and --nm may temporarily disconnect the network.
@@ -180,7 +181,7 @@ UH_IPV4='^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]
 UH_CIDR='^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])/(3[0-2]|[12][0-9]|[0-9])$'
 
 # Current IPv4 configuration of each interface, read from NetworkManager
-declare -A ipv4_mode=() ipv4_addresses=() ipv4_gateway=() ipv4_dns=()
+declare -A ipv4_mode=() ipv4_addresses=() ipv4_gateway=() ipv4_dns=() ipv4_dns_only=() ipv4_routes=()
 
 mod_name="netplanmgr"
 if ! [[ "$mod_name" =~ ^[a-zA-Z0-9_-]+$ ]]; then
@@ -474,45 +475,58 @@ get_networkd_interfaces() {
 }
 
 # IPV4 CONFIGURATION
-# Read the IPv4 method, addresses, gateway and DNS of an interface from
-# NetworkManager, so a static address survives the switch to networkd
+# Read the IPv4 method, addresses, gateway, routes and DNS of an interface from
+# NetworkManager
 read_ipv4_config() {
-    local iface="$1" uuid method value item
+    local iface="$1" uuid method value item target via metric
+    local -a items
     uuid=$(nmcli -g GENERAL.CON-UUID device show "$iface" 2>/dev/null) || return 1
     [ -n "$uuid" ] && [ "$uuid" != "--" ] || return 1
     method=$(nmcli -g ipv4.method connection show "$uuid" 2>/dev/null) || return 1
     case "$method" in
-        auto)
-            ipv4_mode[$iface]=dhcp
-            ;;
-        manual)
-            ipv4_mode[$iface]=static
-            value=$(nmcli -g ipv4.addresses connection show "$uuid" 2>/dev/null) || return 1
-            value="${value// /}"
-            [ -n "$value" ] || return 1
-            for item in ${value//,/ }; do
-                [[ "$item" =~ $UH_CIDR ]] || return 1
-            done
-            ipv4_addresses[$iface]="${value//,/, }"
-            value=$(nmcli -g ipv4.gateway connection show "$uuid" 2>/dev/null) || return 1
-            value="${value// /}"
-            if [ -n "$value" ] && [ "$value" != "--" ]; then
-                [[ "$value" =~ $UH_IPV4 ]] || return 1
-                ipv4_gateway[$iface]="$value"
-            fi
-            value=$(nmcli -g ipv4.dns connection show "$uuid" 2>/dev/null) || return 1
-            value="${value// /}"
-            if [ -n "$value" ] && [ "$value" != "--" ]; then
-                for item in ${value//,/ }; do
-                    [[ "$item" =~ $UH_IPV4 ]] || return 1
-                done
-                ipv4_dns[$iface]="${value//,/, }"
-            fi
-            ;;
-        *)
-            return 1
-            ;;
+        auto) ipv4_mode[$iface]=dhcp ;;
+        manual) ipv4_mode[$iface]=static ;;
+        *) return 1 ;;
     esac
+
+    # fixed addresses, read for static and DHCP profiles
+    value=$(nmcli -g ipv4.addresses connection show "$uuid" 2>/dev/null) || return 1
+    value="${value// /}"
+    if [ -n "$value" ] && [ "$value" != "--" ]; then
+        for item in ${value//,/ }; do
+            [[ "$item" =~ $UH_CIDR ]] || return 1
+        done
+        ipv4_addresses[$iface]="${value//,/, }"
+    elif [ "$method" = manual ]; then
+        return 1
+    fi
+    value=$(nmcli -g ipv4.gateway connection show "$uuid" 2>/dev/null) || return 1
+    value="${value// /}"
+    if [ -n "$value" ] && [ "$value" != "--" ]; then
+        [[ "$value" =~ $UH_IPV4 ]] || return 1
+        ipv4_gateway[$iface]="$value"
+    fi
+    value=$(nmcli -g ipv4.dns connection show "$uuid" 2>/dev/null) || return 1
+    value="${value// /}"
+    if [ -n "$value" ] && [ "$value" != "--" ]; then
+        for item in ${value//,/ }; do
+            [[ "$item" =~ $UH_IPV4 ]] || return 1
+        done
+        ipv4_dns[$iface]="${value//,/, }"
+    fi
+    ipv4_dns_only[$iface]=$(nmcli -g ipv4.ignore-auto-dns connection show "$uuid" 2>/dev/null) || return 1
+
+    # each route is "target gateway [metric]"; any other form stops the switch
+    value=$(nmcli -g ipv4.routes connection show "$uuid" 2>/dev/null) || return 1
+    if [ -n "$value" ] && [ "$value" != "--" ]; then
+        IFS=, read -r -a items <<< "$value"
+        for item in "${items[@]}"; do
+            read -r target via metric <<< "$item"
+            [[ "$target" =~ $UH_CIDR && "$via" =~ $UH_IPV4 && "$metric" =~ ^[0-9]*$ ]] || return 1
+            ipv4_routes[$iface]+="        - to: $target"$'\n'"          via: $via"$'\n'
+            [ -z "$metric" ] || ipv4_routes[$iface]+="          metric: $metric"$'\n'
+        done
+    fi
 }
 
 # Deactivate all YAML files (rename with .npswitch.bak extension)
@@ -572,29 +586,34 @@ EOF
     fi
 
     for iface in "${interfaces[@]}"; do
-        if [ "${ipv4_mode[$iface]:-dhcp}" = static ]; then
-            {
-                echo "    $iface:"
+        {
+            echo "    $iface:"
+            if [ "${ipv4_mode[$iface]:-dhcp}" = static ]; then
                 echo "      dhcp4: false"
-                echo "      dhcp6: false"
+            else
+                echo "      dhcp4: true"
+                if [ "${ipv4_dns_only[$iface]:-}" = yes ]; then
+                    echo "      dhcp4-overrides:"
+                    echo "        use-dns: false"
+                fi
+            fi
+            echo "      dhcp6: false"
+            if [ -n "${ipv4_addresses[$iface]:-}" ]; then
                 echo "      addresses: [${ipv4_addresses[$iface]}]"
+            fi
+            if [ -n "${ipv4_gateway[$iface]:-}${ipv4_routes[$iface]:-}" ]; then
+                echo "      routes:"
                 if [ -n "${ipv4_gateway[$iface]:-}" ]; then
-                    echo "      routes:"
                     echo "        - to: default"
                     echo "          via: ${ipv4_gateway[$iface]}"
                 fi
-                if [ -n "${ipv4_dns[$iface]:-}" ]; then
-                    echo "      nameservers:"
-                    echo "        addresses: [${ipv4_dns[$iface]}]"
-                fi
-            } >> "$networkd_file"
-        else
-            {
-                echo "    $iface:"
-                echo "      dhcp4: true"
-                echo "      dhcp6: false"
-            } >> "$networkd_file"
-        fi || {
+                printf '%s' "${ipv4_routes[$iface]:-}"
+            fi
+            if [ -n "${ipv4_dns[$iface]:-}" ]; then
+                echo "      nameservers:"
+                echo "        addresses: [${ipv4_dns[$iface]}]"
+            fi
+        } >> "$networkd_file" || {
             echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot write $networkd_file -abort" >&2
             exit 1
         }
@@ -643,6 +662,14 @@ switch_to_networkd() {
             exit 1
             ;;
     esac
+
+    # stop if the host has a VLAN interface
+    vlan_iface=$(ip -o link show type vlan 2>/dev/null | awk '{sub(/@.*/, "", $2); print $2; exit}')
+    if [ -n "$vlan_iface" ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] VLAN not supported: $vlan_iface" >&2
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [2/2] switch aborted, network unchanged -abort" >&2
+        exit 1
+    fi
 
     if [ "$(detect_and_classify_interfaces)" = 1 ]; then
         echo -e "----------------------------------------------"
@@ -708,8 +735,8 @@ switch_to_networkd() {
 
     if ! netplan generate >/dev/null 2>&1; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] configuration not valid" >&2
-        restore_all_yaml_files
         rm -f "$networkd_file"
+        restore_all_yaml_files
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [2/2] backup restored -abort" >&2
         exit 1
     fi
@@ -746,8 +773,8 @@ switch_to_networkd() {
         echo "To rollback: $0 --nm"
     else
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] cannot apply configuration" >&2
-        restore_all_yaml_files
         rm -f "$networkd_file"
+        restore_all_yaml_files
         restore_unit systemd-networkd.service "$nd_active" "$nd_enabled"
         restore_unit NetworkManager.service "$nm_active" "$nm_enabled"
         netplan apply
@@ -1001,6 +1028,7 @@ if (defined $in{'ajax'} && $in{'ajax'} eq '1') {
     my $file = $in{'file'} || '';
     if ($file && is_safe_netplan_file($file) && -f $file) {
         my $content = read_file_content($file);
+        print "X-Netplan-File: loaded\r\n";
         print "Content-type: text/plain; charset=utf-8\r\n\r\n";
         print $content || '';
     } else {
@@ -1606,12 +1634,17 @@ print <<"MODAL";
     </div>
     <div class="modal-footer">
         <button type="button" class="netplan-btn netplan-btn-cancel" onclick="closeEditModal()">$text{'action_cancel'}</button>
-        <button type="button" class="netplan-btn netplan-btn-save" onclick="saveFile()">$text{'action_save'}</button>
+        <button type="button" id="modalSave" class="netplan-btn netplan-btn-save" onclick="saveFile()" disabled>$text{'action_save'}</button>
     </div>
 </div>
 
 <script>
+// Number of the current opening; answers from other openings are ignored
+let editRequest = 0;
+
 function openEditModal(filePath, fileName) {
+    const request = ++editRequest;
+    document.getElementById('modalSave').disabled = true;
     document.getElementById('modalContent').value = 'Loading...';
     document.getElementById('modalTitle').textContent = 'Editing: ' + fileName;
     document.getElementById('modalFile').value = filePath;
@@ -1620,17 +1653,28 @@ function openEditModal(filePath, fileName) {
     document.getElementById('editModal').classList.add('active');
 
     fetch('index.cgi?ajax=1&file=' + encodeURIComponent(filePath))
-        .then(response => response.text())
+        .then(response => {
+            // Only a loaded file carries this header
+            if (response.headers.get('X-Netplan-File') !== 'loaded') {
+                throw new Error('file not available');
+            }
+            return response.text();
+        })
         .then(content => {
+            if (request !== editRequest) return;
             document.getElementById('modalContent').value = content;
+            document.getElementById('modalSave').disabled = false;
             document.getElementById('modalContent').focus();
         })
         .catch(error => {
+            if (request !== editRequest) return;
             document.getElementById('modalContent').value = 'Error loading file: ' + error;
         });
 }
 
 function closeEditModal() {
+    editRequest++;
+    document.getElementById('modalSave').disabled = true;
     document.getElementById('modalOverlay').classList.remove('active');
     document.getElementById('editModal').classList.remove('active');
     document.getElementById('modalContent').value = '';
@@ -1740,10 +1784,16 @@ netplan_backup=1
 EOF
 
     # Write config (Initial configuration - same as defaults)
-    cat > "$etc_dir/config" <<'EOF'
+    # write the default settings only if there are none
+    if [ ! -f "$etc_dir/config" ] && ! cat > "$etc_dir/config" <<'EOF'
 netplan_path=/etc/netplan
 netplan_backup=1
 EOF
+    then
+        rm -f "$etc_dir/config"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot create nic settings -abort" >&2
+        exit 1
+    fi
 
     # Write install_check.pl
     cat > "$mod_dir/install_check.pl" <<'EOF'
@@ -2107,7 +2157,10 @@ show_menu() {
 7) Help
 8) Exit
 MENU
-        read -r -p 'Select [1-8] [8]: ' choice || return 1
+        read -r -p 'Select [1-8] [8]: ' choice || {
+            log "ERROR: cannot read menu option -abort"
+            return 1
+        }
         echo ""
         case "${choice:-8}" in
             1) run_action --check; return $? ;;
@@ -2127,6 +2180,9 @@ MENU
 # END
 # ------------------------------------------------------------------------------
 
+# start
+log "INFO: nic start..."
+
 case "$#:${1:-}" in
     0:) show_menu ;;
     1:--check|1:--status|1:--networkd|1:--nm|1:--install|1:--uninstall|1:--help)
@@ -2139,3 +2195,8 @@ case "$#:${1:-}" in
         exit 1
         ;;
 esac
+action_rc=$?
+[ "$action_rc" -eq 0 ] || exit "$action_rc"
+
+# end
+log "INFO: nic done"

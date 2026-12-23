@@ -16,7 +16,7 @@
 # Intended to run periodically via root's crontab.
 # Log rotate: /etc/logrotate.d/diskcheck
 #
-# LOG: /var/log/diskcheck.log, written to file and screen via tee
+# LOG: /var/log/diskcheck.log, written to file and screen
 #      Rotation is self-installed by this script
 #
 ################################################################################
@@ -361,13 +361,21 @@ else
             continue
         fi
 
-        SMART_STATUS=$(smartctl -H "$DISK" 2>/dev/null | grep -i "overall-health" | awk '{print $NF}')
-        if [ "$SMART_STATUS" = "FAILED!" ]; then
+        # bit 3 of the exit code means the disk is failing, on ATA, SAS and NVMe
+        smart_health=$(smartctl -H "$DISK" 2>/dev/null)
+        smart_rc=$?
+        SMART_STATUS=$(awk '/overall-health|SMART Health Status/ {print $NF}' <<< "$smart_health")
+        if (( smart_rc & 8 )); then
             notify_alert "$DISK: SMART status FAILED. Replace immediately." "drive-harddisk" "${DISK##*/}: SMART failed; replace immediately"
             DISK_ALERTS=$((DISK_ALERTS + 1))
         fi
         smart_ok=""
-        [ "$SMART_STATUS" = "PASSED" ] && smart_ok=", SMART OK"
+        if [ "$SMART_STATUS" = "PASSED" ] || [ "$SMART_STATUS" = "OK" ]; then
+            smart_ok=", SMART OK"
+        elif ! (( smart_rc & 8 )); then
+            log "WARNING: ${DISK##*/}: cannot read SMART health -alert"
+            DISK_ALERTS=$((DISK_ALERTS + 1))
+        fi
 
         # NVMe: uses its own attributes
         if echo "$DISK" | grep -q "nvme"; then

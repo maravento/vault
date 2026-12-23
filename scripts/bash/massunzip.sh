@@ -9,6 +9,7 @@
 # DESCRIPTION:
 # Mass decompression of password-protected archives in the current
 # directory, trying a predefined list of passwords against each file.
+# If a name already exists, the extracted file gets a new one (name_1).
 #
 # USAGE:
 # COMMAND            ACTION
@@ -53,7 +54,7 @@ if ! policy=$(apt-cache policy) || ! grep -qE '/multiverse' <<< "$policy"; then
 fi
 
 # dependencies
-for dep in p7zip-full p7zip-rar util-linux coreutils grep; do
+for dep in 7zip 7zip-rar util-linux coreutils grep; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: dependency '$dep' is not installed -abort" >&2
         exit 1
@@ -99,7 +100,7 @@ for f in *.gz *.rar *.zip *.zip.001 *.7z *.7z.001; do
     for p in "${passw[@]}"; do
         if 7z t -p"$p" "./$f" &>/dev/null; then
             echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: password match '$f'"
-            if ! 7z x -y -p"$p" "./$f" -aoa &>/dev/null; then
+            if ! 7z x -y -p"$p" "./$f" -aou &>/dev/null; then
                 exit_status=1
                 echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: extraction failed: $f -alert"
             fi

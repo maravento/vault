@@ -128,7 +128,7 @@ acl_prepare() {
     done
 }
 
-# Repairs mode and owner of an existing ACL object, per Autorreparación
+# Repairs mode and owner of an existing ACL object
 acl_fix_perms() {
     local acl_path="$1" want_mode="$2" cur_mode cur_owner
     cur_mode=$(stat -c '%a' -- "$acl_path" 2>/dev/null) || {
@@ -432,7 +432,6 @@ if [ "$WAN_IFACE" = "$INTERFACESv4" ]; then
 fi
 check_network_interfaces || exit 1
 
-wan_iface="$WAN_IFACE"
 # CIDR prefix derived from SERV_MASK, already validated by KEY CHECK
 [[ " $UH_PREFIX " =~ [[:space:]]${SERV_MASK//./\\.}:([0-9]+)[[:space:]] ]]
 netmask_int="${BASH_REMATCH[1]}"
@@ -450,8 +449,6 @@ smbstack_web_port=3092
 
 # PATHS
 # Declare the file and directory paths used below
-acl_mac_path="${ACL_PATH:-/etc/acl}"
-
 # ACL/config files used by this script (existence verified below)
 dhcp_conf="/etc/pydhcp/core/pydhcpd.conf"
 
@@ -462,7 +459,7 @@ for required_file in "$ACL_MAC_LIMITED" "$ACL_MAC_UNLIMITED" "$dhcp_conf"; do
     fi
 done
 unset required_file
-if [ ! -d "$acl_mac_path" ]; then
+if [ ! -d "$ACL_PATH" ]; then
     log "ERROR: ACL_PATH missing -abort"
     exit 1
 fi
@@ -695,11 +692,11 @@ sysctl -w net.ipv6.conf.lo.disable_ipv6=0 >/dev/null 2>&1 || true
 # LAN IPv6
 sysctl -w "net.ipv6.conf.${INTERFACESv4}.disable_ipv6=1" >/dev/null 2>&1 || true
 # Essential ICMPv6 (NDP, SLAAC, Path MTU)
-ip6tables -A OUTPUT -o "$wan_iface" -p ipv6-icmp -j ACCEPT || true
+ip6tables -A OUTPUT -o "$WAN_IFACE" -p ipv6-icmp -j ACCEPT || true
 # DHCPv6
-ip6tables -A OUTPUT -o "$wan_iface" -p udp --sport 546 --dport 547 -j ACCEPT || true
+ip6tables -A OUTPUT -o "$WAN_IFACE" -p udp --sport 546 --dport 547 -j ACCEPT || true
 # Established traffic
-ip6tables -A INPUT -i "$wan_iface" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT || true
+ip6tables -A INPUT -i "$WAN_IFACE" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT || true
 
 # ------------------------------------------------------------------------------
 # POLICIES
@@ -727,16 +724,16 @@ iptables -A FORWARD -s 127.0.0.0/8 ! -i lo -j DROP
 # DHCP
 # Let pydhcpd serve the LAN, and this host renew its own lease on the WAN
 iptables -t mangle -A PREROUTING -i "$INTERFACESv4" -p udp --dport 67 -j ACCEPT
-iptables -A OUTPUT -o "$wan_iface" -p udp --sport 68 --dport 67 -j ACCEPT
-iptables -A INPUT -i "$wan_iface" -p udp --sport 67 --dport 68 -j ACCEPT
+iptables -A OUTPUT -o "$WAN_IFACE" -p udp --sport 68 --dport 67 -j ACCEPT
+iptables -A INPUT -i "$WAN_IFACE" -p udp --sport 67 --dport 68 -j ACCEPT
 iptables -A INPUT -i "$INTERFACESv4" -p udp --sport 68 --dport 67 -j ACCEPT
 iptables -A OUTPUT -o "$INTERFACESv4" -p udp --sport 67 --dport 68 -j ACCEPT
 
 # MASQUERADE: NAT for LAN to share dynamic WAN IP
-iptables -t nat -A POSTROUTING -s "$SERV_SUBNET/$netmask_int" -o "$wan_iface" -j MASQUERADE
+iptables -t nat -A POSTROUTING -s "$SERV_SUBNET/$netmask_int" -o "$WAN_IFACE" -j MASQUERADE
 # SNAT example for static WAN IP (more efficient)
-# wan_ip=$(ip -4 -o addr show dev "$wan_iface" | awk '{print $4}' | cut -d/ -f1)
-# iptables -t nat -A POSTROUTING -s "$SERV_SUBNET/$netmask_int" -o "$wan_iface" -j SNAT --to-source "$wan_ip"
+# wan_ip=$(ip -4 -o addr show dev "$WAN_IFACE" | awk '{print $4}' | cut -d/ -f1)
+# iptables -t nat -A POSTROUTING -s "$SERV_SUBNET/$netmask_int" -o "$WAN_IFACE" -j SNAT --to-source "$wan_ip"
 
 # LAN ---> PROXY <--- WAN
 # Configure DHCP traffic and proxy routing between LAN and WAN
@@ -744,7 +741,7 @@ iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 iptables -A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 iptables -A OUTPUT -m conntrack --ctstate NEW,ESTABLISHED,RELATED -j ACCEPT
 # Squid proxy outbound traffic
-iptables -A OUTPUT -o "$wan_iface" -m owner --uid-owner proxy -j ACCEPT
+iptables -A OUTPUT -o "$WAN_IFACE" -m owner --uid-owner proxy -j ACCEPT
 
 # Invalid and fragmented packets
 iptables -A INPUT -m conntrack --ctstate INVALID -j DROP
@@ -851,11 +848,11 @@ done
 #    # on a private WAN address, which a dst check would wrongly match and drop.
 #    # The WAN's own subnet is excluded, so an upstream router on a private
 #    # range (e.g. a 192.168.x modem) keeps reaching this host.
-#    wan_net=$(ip -4 route show dev "$wan_iface" scope link proto kernel 2>/dev/null | awk 'NR == 1 {print $1}') || wan_net=""
+#    wan_net=$(ip -4 route show dev "$WAN_IFACE" scope link proto kernel 2>/dev/null | awk 'NR == 1 {print $1}') || wan_net=""
 #    if [[ "$wan_net" =~ $UH_CIDR ]]; then
-#        iptables -t mangle -A PREROUTING -i "$wan_iface" ! -s "$wan_net" -m set --match-set bogons src -j DROP
+#        iptables -t mangle -A PREROUTING -i "$WAN_IFACE" ! -s "$wan_net" -m set --match-set bogons src -j DROP
 #    else
-#        iptables -t mangle -A PREROUTING -i "$wan_iface" -m set --match-set bogons src -j DROP
+#        iptables -t mangle -A PREROUTING -i "$WAN_IFACE" -m set --match-set bogons src -j DROP
 #    fi
 #fi
 
@@ -903,11 +900,11 @@ done
 
 # syncflood
 iptables -N syn_flood 2>/dev/null || true
-iptables -A INPUT -i "$wan_iface" -p tcp --tcp-flags FIN,SYN,RST,ACK SYN -j syn_flood
+iptables -A INPUT -i "$WAN_IFACE" -p tcp --tcp-flags FIN,SYN,RST,ACK SYN -j syn_flood
 iptables -A INPUT -i "$INTERFACESv4" -p tcp --tcp-flags FIN,SYN,RST,ACK SYN -j syn_flood
-iptables -A FORWARD -i "$wan_iface" -p tcp --tcp-flags FIN,SYN,RST,ACK SYN -j syn_flood
+iptables -A FORWARD -i "$WAN_IFACE" -p tcp --tcp-flags FIN,SYN,RST,ACK SYN -j syn_flood
 iptables -A FORWARD -i "$INTERFACESv4" -p tcp --tcp-flags FIN,SYN,RST,ACK SYN -j syn_flood
-iptables -A syn_flood -i "$wan_iface" -m limit --limit 50/s --limit-burst 200 -j RETURN
+iptables -A syn_flood -i "$WAN_IFACE" -m limit --limit 50/s --limit-burst 200 -j RETURN
 iptables -A syn_flood -i "$INTERFACESv4" -m limit --limit 200/s --limit-burst 500 -j RETURN
 iptables -A syn_flood -m limit --limit 1/min -j NFLOG --nflog-prefix "SYNFLOOD: "
 iptables -A syn_flood -j DROP
@@ -934,7 +931,7 @@ iptables -A FORWARD -i "$INTERFACESv4" -d 192.168.137.0/24 -j DROP
 iptables -A INPUT -i "$INTERFACESv4" -p udp --sport 3702 -d "$SERVER_IP" -j DROP
 # KMS Windows activation noise
 iptables -A INPUT -i "$INTERFACESv4" -p tcp --dport 1688 -j ACCEPT
-iptables -A FORWARD -i "$INTERFACESv4" -o "$wan_iface" -p tcp --dport 1688 -j ACCEPT
+iptables -A FORWARD -i "$INTERFACESv4" -o "$WAN_IFACE" -p tcp --dport 1688 -j ACCEPT
 # Spotify LAN sync broadcast noise
 iptables -A INPUT -i "$INTERFACESv4" -p udp --dport 57621 -j DROP
 # Cisco IP phones discovery noise
@@ -948,7 +945,7 @@ iptables -A INPUT -i "$INTERFACESv4" -p udp --dport 17500 -j DROP
 #iptables -A FORWARD -p icmp -m limit --limit 10/second -j ACCEPT
 #iptables -A OUTPUT -p icmp --icmp-type echo-request -j ACCEPT
 # Silence ICMP forward noise
-iptables -A FORWARD -i "$INTERFACESv4" -o "$wan_iface" -p icmp -j DROP
+iptables -A FORWARD -i "$INTERFACESv4" -o "$WAN_IFACE" -p icmp -j DROP
 
 # ------------------------------------------------------------------------------
 # MAC PORTS
@@ -980,10 +977,10 @@ iptables -A INPUT -i "$INTERFACESv4" -p tcp -m multiport --dports 631,3910,3911,
 iptables -A FORWARD -i "$INTERFACESv4" -o "$INTERFACESv4" -p udp -m multiport --dports 161,162,3289,3910,3911 -m set --match-set macports src -j ACCEPT
 iptables -A FORWARD -i "$INTERFACESv4" -o "$INTERFACESv4" -p tcp -m multiport --dports 631,3910,3911,9100 -m set --match-set macports src -j ACCEPT
 # STUN/TURN (WebRTC, Teams, Meet, Zoom)
-iptables -A FORWARD -i "$INTERFACESv4" -o "$wan_iface" -p udp -m multiport --dports 3478:3481 -m set --match-set macports src -j ACCEPT
-iptables -A FORWARD -i "$INTERFACESv4" -o "$wan_iface" -p tcp -m multiport --dports 3478,5349 -m set --match-set macports src -j ACCEPT
+iptables -A FORWARD -i "$INTERFACESv4" -o "$WAN_IFACE" -p udp -m multiport --dports 3478:3481 -m set --match-set macports src -j ACCEPT
+iptables -A FORWARD -i "$INTERFACESv4" -o "$WAN_IFACE" -p tcp -m multiport --dports 3478,5349 -m set --match-set macports src -j ACCEPT
 # Google STUN
-iptables -A FORWARD -i "$INTERFACESv4" -o "$wan_iface" -p udp -m multiport --dports 19302:19309 -m set --match-set macports src -j ACCEPT
+iptables -A FORWARD -i "$INTERFACESv4" -o "$WAN_IFACE" -p udp -m multiport --dports 19302:19309 -m set --match-set macports src -j ACCEPT
 # Email (SMTP, IMAP, POP3)
 iptables -A FORWARD -i "$INTERFACESv4" -p tcp -m multiport --dports 110,143,465,587,993,995 -m set --match-set macports src -j ACCEPT
 # Messaging & XMPP (Jabber, FCM)
@@ -1025,7 +1022,7 @@ iptables -A INPUT -i "$INTERFACESv4" -p tcp -m multiport --dports $WPAD_PORT,$sq
 
 # Diagnostic only: warn about classified MACs with no static reservation in
 # pydhcpd.conf -- MACCHECK drops their traffic regardless of classification.
-for check_file in "$acl_mac_path"/mac-*.txt; do
+for check_file in "$ACL_PATH"/mac-*.txt; do
     [ -f "$check_file" ] || continue
     while IFS=';' read -r mac_status client_mac mac_rest; do
         [ "$mac_status" = "a" ] || continue

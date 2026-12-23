@@ -319,10 +319,37 @@ install_docker() {
     fi
 }
 
+# Exits unless the docker command and its data belong only to the APT packages
+require_apt_docker() {
+    if command -v snap >/dev/null 2>&1; then
+        if snap list docker >/dev/null 2>&1; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: Docker snap installed; nothing was removed -abort" >&2
+            exit 1
+        elif ! snap list >/dev/null 2>&1; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot check Docker snap; nothing was removed -abort" >&2
+            exit 1
+        fi
+    fi
+    if ! dpkg -S "$(readlink -f "$(command -v docker)")" 2>/dev/null | grep -qE '^(docker-ce-cli|docker\.io|docker-cli)(:[a-z0-9]+)?: '; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: docker is not from APT; nothing was removed -abort" >&2
+        exit 1
+    fi
+}
+
 # Docker uninstall function
 uninstall_docker() {
-        local purge_failed=0
+        local purge_failed=0 remove_docker
+        # use the local Docker, not a remote host or another context
+        local -x DOCKER_CONTEXT=default DOCKER_HOST=unix:///var/run/docker.sock
     if command -v docker &> /dev/null; then
+        require_apt_docker
+        echo "This deletes ALL containers, volumes and images of this computer,"
+        echo "not only Portainer, and /var/lib/docker."
+        read -r -p "Remove Docker? [y/N]: " remove_docker || remove_docker=""
+        if [[ ! "$remove_docker" =~ ^[Yy]$ ]]; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Docker kept -skip"
+            return 0
+        fi
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Docker is installed. Proceeding with uninstallation..."
 
         # Stop and kill all running containers
@@ -371,8 +398,7 @@ uninstall_docker() {
         rm -f /etc/apt/sources.list.d/docker.list
         rm -f /etc/apt/keyrings/docker.gpg
 
-        # Clean up unneeded packages
-        apt autoremove -y
+        # Clean the package cache
         apt-get clean
 
         if [ "$purge_failed" -gt 0 ]; then

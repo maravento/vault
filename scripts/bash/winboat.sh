@@ -255,7 +255,6 @@ install_winboat() {
             echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot purge freerdp3-x11 -abort" >&2
             exit 1
         fi
-        apt-get autoremove -y || true
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Ubuntu repository version removed"
     fi
 
@@ -347,9 +346,9 @@ uninstall_winboat() {
 
     echo "This will remove:"
     echo "  - Winboat application"
-    echo "  - Docker containers and volumes"
+    echo "  - Winboat containers and volumes"
     echo "  - Configuration files (.winboat, .config/winboat)"
-    echo "  - Work directory (/home/$local_user/winboat) if exists"
+    echo "  - Windows and ALL its files (/home/$local_user/winboat)"
     printf "\n"
     read -p "Do you want to continue? (y/n): " confirm_removal
     case $confirm_removal in
@@ -427,7 +426,6 @@ uninstall_winboat() {
         if ! apt-get purge -y winboat; then
             purge_failed=1
         fi
-        apt-get autoremove -y || true
         apt-get clean || true
 
         # Remove configuration files
@@ -484,14 +482,14 @@ uninstall_winboat() {
 
     printf '%s\n' ' Removing Docker deletes ALL containers, volumes and images on this host,' \
         ' not only the Winboat ones, and /var/lib/docker.'
-    read -p "Do you want to remove Docker? (y/n): " remove_docker
+    read -r -p "Do you want to remove Docker? (y/n): " remove_docker || remove_docker=""
     case $remove_docker in
-        [Yy]*)
+        [Yy])
             check_ipv4_interfaces
             check_internet
             echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Removing Docker..."
             if fetch_docker_script; then
-                if ! "$docker_script" --uninstall; then
+                if ! "$docker_script" --uninstall <<< y; then
                     echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: Docker removal failed -alert"
                     cleanup_failed=1
                 fi

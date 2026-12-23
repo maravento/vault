@@ -3,12 +3,23 @@
 
 :: Script to Regedit Backup
 :: FILE: regbackup.bat
-:: for win 7/10/11
+:: for win 10/11
 
 REM Checking privileges
-net session >nul 2>&1
+powershell -NoProfile -Command "if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 0 }; exit 1"
 if %errorlevel% neq 0 (
-    powershell -ExecutionPolicy Bypass -Command "Start-Process '%~f0' -Verb RunAs"
+    if "%~1"=="elevated" (
+        echo ERROR: Administrator privileges not obtained -abort
+        pause
+        exit /b 1
+    )
+    set "self=%~f0"
+    powershell -NoProfile -Command "Start-Process cmd.exe -Verb RunAs -ArgumentList ('/s /c {0}{0}{1}{0} elevated{0}' -f [char]34, $env:self)"
+    if errorlevel 1 (
+        echo ERROR: Elevation cancelled or failed -abort
+        pause
+        exit /b 1
+    )
     exit /b
 )
 
@@ -48,6 +59,13 @@ if not exist "%DEST%" (
     echo Using existing directory %DEST%...
 )
 
+call :secure_folder
+if errorlevel 1 (
+    echo ERROR: Could not secure "%DEST%". Nothing was exported.
+    pause
+    exit /b 1
+)
+
 for /f "usebackq" %%a in (`powershell -NoProfile -Command "Get-Date -Format yyyyMMdd"`) do set yyyymmdd=%%a
 set filebk=RegBk_%yyyymmdd%.reg
 
@@ -60,10 +78,36 @@ if exist "%DEST%\*" (
 )
 goto end
 
+REM Leaves access to the folder and its contents only to Administrators and SYSTEM
+:secure_folder
+set "attributes="
+for %%D in ("%DEST%") do set "attributes=%%~aD"
+if /i not "!attributes:~0,1!"=="d" exit /b 1
+REM Links and junctions are rejected: they lead to another folder
+if not "!attributes:l=!"=="!attributes!" exit /b 1
+icacls "%DEST%" /setowner "*S-1-5-32-544" >nul
+if errorlevel 1 exit /b 1
+icacls "%DEST%" /reset >nul
+if errorlevel 1 exit /b 1
+icacls "%DEST%" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" >nul
+if errorlevel 1 exit /b 1
+dir /s /b /al "%DEST%" >nul 2>&1
+if not errorlevel 1 exit /b 1
+REM Earlier backups lose their own permissions and inherit those of the folder
+set "content="
+for /f "delims=" %%F in ('dir /b /a "%DEST%" 2^>nul') do set "content=1"
+if not defined content exit /b 0
+icacls "%DEST%\*" /setowner "*S-1-5-32-544" /t >nul
+if errorlevel 1 exit /b 1
+icacls "%DEST%\*" /reset /t >nul
+if errorlevel 1 exit /b 1
+exit /b 0
+
 :invalid
 echo Invalid option
 goto end
 
 :end
 echo Done
+pause
 exit /b

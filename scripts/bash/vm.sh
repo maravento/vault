@@ -14,7 +14,7 @@
 # sudo bash vm.sh --start     Start
 # sudo bash vm.sh --stop      Stop
 # sudo bash vm.sh --shutdown  Shut down
-# sudo bash vm.sh --reset     Run
+# sudo bash vm.sh --reset     Reset
 # sudo bash vm.sh --status    Show status
 #
 # Add user to vboxusers: usermod -a -G vboxusers $USER

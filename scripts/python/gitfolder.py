@@ -90,10 +90,10 @@ def download_folder_from_github(repo_owner, repo_name, folder_path, output_dir,
     contents, fetch_ok = fetch_all_pages(url)
     if not fetch_ok and not contents:
         return False
-    os.makedirs(output_dir, exist_ok=True)
-    if isinstance(contents, dict) and contents.get("type") == "file":
-        print("WARNING: URL points to a file; folder download skipped -alert")
+    if isinstance(contents, dict):
+        print("WARNING: URL is not a folder; download skipped -alert")
         return False
+    os.makedirs(output_dir, exist_ok=True)
     ok = fetch_ok
     for item in contents:
         if item["type"] == "file":

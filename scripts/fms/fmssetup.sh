@@ -165,7 +165,7 @@ package_names=(python3 zenity libnotify-bin xdg-utils
     cifs-utils sshfs fuse3 pkexec kdeconnect)
 required_commands=(python3 zenity notify-send xdg-open mount
     umount mountpoint mount.cifs sshfs fusermount fusermount3 pkexec kdeconnect-cli
-    kdeconnect-handler md5sum sha256sum)
+    md5sum sha256sum)
 
 # ------------------------------------------------------------------------------
 # FUNCTIONS
@@ -357,7 +357,14 @@ def is_ours(action):
 if menu_file.is_file():
     root = ET.parse(str(menu_file)).getroot()
 else:
+    # Thunar reads only the first uca.xml found: keep the system actions
     root = ET.Element("actions")
+    system_dirs = os.environ.get("XDG_CONFIG_DIRS") or "/etc/xdg"
+    for system_dir in system_dirs.split(":"):
+        system_file = pathlib.Path(system_dir, "Thunar", "uca.xml")
+        if system_file.is_file():
+            root = ET.parse(str(system_file)).getroot()
+            break
 
 for action in [item for item in root.findall("action") if is_ours(item)]:
     root.remove(action)

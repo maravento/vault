@@ -221,7 +221,26 @@ retry_cmd() {
     done
 }
 
-download_url=""
+# Download a URL to a file; a failure logs the matching label with the full URL.
+# A fourth argument replaces the silent mode, for example --progress-bar
+download_file() {
+    local label="$1" url="$2" dest="$3" display="${4:--sS}" http_code status=0
+    http_code=$(retry_cmd "$label" curl -fL "$display" -w '%{http_code}' "$url" -o "$dest") || status=$?
+    if [ "$status" -eq 0 ]; then
+        # name shown in the log: the saved file if the URL has a query, else its last part
+        if [[ "$url" == *\?* ]]; then log "SAVED: $(basename "${dest%.part}")"; else log "SAVED: $(basename "$url")"; fi
+        return 0
+    fi
+    # label for the last three digits: the code of the final attempt
+    case "${http_code: -3}" in
+        2??) log "PARTIAL: $url" ;;
+        5??) log "BUSY: ${http_code: -3} $url" ;;
+        404|410) log "BROKEN: ${http_code: -3} $url" ;;
+        ""|000) log "TIMEOUT: $url" ;;
+        *) log "HTTP_ERROR: ${http_code: -3} $url" ;;
+    esac
+    return "$status"
+}
 
 # ------------------------------------------------------------------------------
 # VARIABLES
@@ -276,11 +295,28 @@ detect_gpu() {
 }
 
 # NATIVE COMPONENTS
+# True when a program outside Docker listens on the port
+port_used_outside_docker() {
+    grep -qE ":$1[[:space:]]" <<< "$2" || return 1
+    ! docker ps --format '{{.Ports}}' 2>/dev/null | awk -F '[, ]+' -v port="$1" '
+        {
+            for (i = 1; i <= NF; i++) {
+                if ($i !~ /->[0-9]+(-[0-9]+)?\/tcp$/) continue
+                sub(/->.*/, "", $i)
+                sub(/^.*:/, "", $i)
+                n = split($i, p, "-")
+                if (p[1] + 0 <= port + 0 && port + 0 <= p[n] + 0) found = 1
+            }
+        }
+        END { exit !found }'
+}
+
 # Detect applications installed outside Docker
 detect_native_components() {
     NATIVE_OLLAMA=false
     NATIVE_OPENWEBUI=false
     NATIVE_PORTAINER=false
+    WEBUI_PORT_USED=false
     NATIVE_FAILED=()
 
     # ss exits 0 on some failures, so any diagnostic also means the check failed
@@ -301,16 +337,16 @@ detect_native_components() {
         NATIVE_OLLAMA=true
     fi
 
-    # Open WebUI native: pip package or process on port 8080 (outside Docker)
-    if pip show open-webui &>/dev/null 2>&1 || \
-       (grep -q ":${OPEN_WEBUI_PORT}" <<< "$tcp_listeners" && \
-        ! docker ps --format '{{.Ports}}' 2>/dev/null | grep -q "${OPEN_WEBUI_PORT}"); then
+    # Open WebUI native: pip package
+    if pip show open-webui &>/dev/null; then
         NATIVE_OPENWEBUI=true
+    fi
+    if port_used_outside_docker "$OPEN_WEBUI_PORT" "$tcp_listeners"; then
+        WEBUI_PORT_USED=true
     fi
 
     # Portainer native: process on port 9000 outside Docker
-    if grep -q ":${PORTAINER_PORT}" <<< "$tcp_listeners" && \
-       ! docker ps --format '{{.Ports}}' 2>/dev/null | grep -q "${PORTAINER_PORT}"; then
+    if port_used_outside_docker "$PORTAINER_PORT" "$tcp_listeners"; then
         NATIVE_PORTAINER=true
     fi
 }
@@ -318,10 +354,7 @@ detect_native_components() {
 # NATIVE REMOVAL
 # Offer removal of detected native applications
 remove_native_components() {
-    local found=false
-
     if [ "$NATIVE_OLLAMA" = true ]; then
-        found=true
         echo ""
         warn "Native Ollama found outside Docker -alert"
         echo -e " ${DIM}Paths: /usr/local/bin/ollama /usr/share/ollama ~/.ollama${RESET}"
@@ -340,7 +373,6 @@ remove_native_components() {
     fi
 
     if [ "$NATIVE_OPENWEBUI" = true ]; then
-        found=true
         echo ""
         warn "Native Open WebUI detected outside Docker -alert"
         read -rp " Remove native Open WebUI (pip uninstall)? [y/N]: " confirm
@@ -355,17 +387,12 @@ remove_native_components() {
     fi
 
     if [ "$NATIVE_PORTAINER" = true ]; then
-        found=true
         echo ""
         warn "port ${PORTAINER_PORT} used outside Docker -alert"
         read -rp " Do you want to review and stop it manually? [y/N]: " confirm
         if [[ "$confirm" =~ ^[yY]$ ]]; then
-            ss -tlnp | grep ":${PORTAINER_PORT}"
+            ss -tlnp | grep -E ":${PORTAINER_PORT}[[:space:]]"
         fi
-    fi
-
-    if [ "$found" = false ]; then
-        :
     fi
 }
 
@@ -381,7 +408,6 @@ SELECTED_MODEL=""
 RED=''
 GREEN=''
 YELLOW=''
-BLUE=''
 CYAN=''
 MAGENTA=''
 WHITE=''
@@ -500,21 +526,17 @@ install_docker() {
             err "Cannot stage Docker GPG key -abort"
             exit 1
         fi
-        download_url="https://download.docker.com/linux/ubuntu/gpg"
-        if ! retry_cmd "download signing key" curl -fsSL "$download_url" -o "$key_stage/key.asc"; then
+        if ! download_file "download signing key" "https://download.docker.com/linux/ubuntu/gpg" "$key_stage/key.asc"; then
             err "Docker GPG key download failed -abort"
             rm -rf -- "$key_stage"
             exit 1
         fi
-        log "SAVED: gpg"
-        download_url=""
         DOCKER_GPG_FINGERPRINT=$(gpg --with-fingerprint --with-colons "$key_stage/key.asc" 2>/dev/null \
             | awk -F: '/^fpr/{print $10; exit}')
         DOCKER_GPG_EXPECTED="9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
         if [ "$DOCKER_GPG_FINGERPRINT" != "$DOCKER_GPG_EXPECTED" ]; then
-            err "[1/3] Valid: $DOCKER_GPG_EXPECTED"
-            err "[2/3] Got: ${DOCKER_GPG_FINGERPRINT:-<empty>}"
-            err "[3/3] Docker GPG key fingerprint mismatch -abort"
+            err "[1/2] Got: ${DOCKER_GPG_FINGERPRINT:-<empty>}"
+            err "[2/2] Docker GPG key fingerprint mismatch -abort"
             rm -rf -- "$key_stage"
             exit 1
         fi
@@ -526,7 +548,6 @@ install_docker() {
             exit 1
         fi
         rm -rf -- "$key_stage"
-        :
 
         # Add repository
         echo \
@@ -555,14 +576,20 @@ install_docker() {
     fi
 
     # Install Portainer
-    if command -v docker &>/dev/null && docker ps --format '{{.Names}}' 2>/dev/null | grep -q "^portainer$"; then
+    local containers
+    if ! containers=$(docker ps -a --format '{{.Names}}' 2>/dev/null); then
+        abort "cannot list Docker containers -abort"
+    fi
+    if grep -Fxq 'portainer' <<< "$containers"; then
+        docker start portainer >/dev/null || abort "cannot start Portainer -abort"
         ok "Portainer already running"
     else
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Installing Portainer..."
         docker volume create portainer_data 2>/dev/null || true
         docker run -d -p ${PORTAINER_PORT}:9000 --name portainer --restart=always \
             -v /var/run/docker.sock:/var/run/docker.sock \
-            -v portainer_data:/data portainer/portainer-ce:lts
+            -v portainer_data:/data portainer/portainer-ce:lts \
+            || abort "cannot start Portainer -abort"
 
         ok "Portainer installed"
         info "Access: http://localhost:${PORTAINER_PORT}"
@@ -581,14 +608,11 @@ install_nvidia_docker() {
             err "Cannot stage NVIDIA Docker GPG key -abort"
             exit 1
         fi
-        download_url="https://nvidia.github.io/libnvidia-container/gpgkey"
-        if ! retry_cmd "download signing key" curl -fsSL "$download_url" -o "$key_stage/key.asc"; then
+        if ! download_file "download signing key" "https://nvidia.github.io/libnvidia-container/gpgkey" "$key_stage/key.asc"; then
             err "Failed to download NVIDIA Docker GPG key -abort"
             rm -rf -- "$key_stage"
             exit 1
         fi
-        log "SAVED: gpgkey"
-        download_url=""
         if ! nvidia_key_fpr=$(gpg --batch --with-colons --show-keys "$key_stage/key.asc" |
             awk -F: '$1 == "pub" { primary = 1 } $1 == "fpr" && primary { print $10; primary = 0 }') ||
            [[ "$nvidia_key_fpr" != C95B321B61E88C1809C4F759DDCAE044F796ECB0 ]]; then
@@ -605,18 +629,16 @@ install_nvidia_docker() {
         fi
         rm -rf -- "$key_stage"
         # Add repo with signed-by pointing to its own keyring (not the global one)
-        download_url="https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list"
         nvidia_repo_tmp=$(mktemp)
-        if ! retry_cmd "download NVIDIA repository" curl -fsSL "$download_url" -o "$nvidia_repo_tmp"; then
+        if ! download_file "download NVIDIA repository" \
+            "https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list" "$nvidia_repo_tmp"; then
+            err "cannot download the NVIDIA repository list -abort"
             rm -f "$nvidia_repo_tmp"
             exit 1
         fi
-        log "SAVED: nvidia-container-toolkit.list"
-        download_url=""
         sed 's|deb https://|deb [signed-by=/etc/apt/keyrings/nvidia-docker.gpg] https://|g' \
             "$nvidia_repo_tmp" | tee /etc/apt/sources.list.d/nvidia-docker.list > /dev/null
         rm -f "$nvidia_repo_tmp"
-        :
 
         retry_cmd "update package lists" apt-get update || abort "package list update failed -abort"
         retry_cmd "install packages" apt-get install -y nvidia-container-toolkit || abort "package installation failed -abort"
@@ -626,8 +648,8 @@ install_nvidia_docker() {
         local daemon_json="/etc/docker/daemon.json"
         if command -v jq &>/dev/null && [ -s "$daemon_json" ]; then
             local tmp_daemon
-            tmp_daemon=$(mktemp)
-            jq 'if (.runtimes.nvidia | type) == "object" then . else .runtimes = (.runtimes // {} | .nvidia = {"path": "nvidia-container-runtime", "runtimeArgs": []}) end' "$daemon_json" > "$tmp_daemon" && chmod --reference="$daemon_json" "$tmp_daemon" && mv "$tmp_daemon" "$daemon_json"
+            tmp_daemon=$(mktemp "${daemon_json}.XXXXXX")
+            jq 'if (.runtimes.nvidia | type) == "object" then . else .runtimes = (.runtimes // {} | .nvidia = {"path": "nvidia-container-runtime", "runtimeArgs": []}) end' "$daemon_json" > "$tmp_daemon" && chmod --reference="$daemon_json" "$tmp_daemon" && mv "$tmp_daemon" "$daemon_json" || rm -f "$tmp_daemon"
         else
             cat > "$daemon_json" << EOF
 {
@@ -702,7 +724,6 @@ ${OLLAMA_RUNTIME}${OLLAMA_GPU_DEVICES}
 
 EOF
 
-        :
 }
 
 # DEPLOYMENT
@@ -794,7 +815,10 @@ download_model() {
     fi
 
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Downloading ${SELECTED_MODEL} (may take several minutes)..."
-    docker exec ollama ollama pull "${SELECTED_MODEL}"
+    if ! docker exec ollama ollama pull "${SELECTED_MODEL}"; then
+        err "model download failed -abort"
+        return 1
+    fi
     ok "Model ${SELECTED_MODEL} downloaded successfully"
 }
 
@@ -868,32 +892,41 @@ remove_model() {
 # Replace the selected model with another model
 replace_current_model() {
     require_ollama_running || return 1
-    # Get current selected model
-    local current_model="$SELECTED_MODEL"
+
+    local models_list=() model current_model i=1
+    mapfile -t models_list < <(docker exec ollama ollama list 2>/dev/null | awk 'NR > 1 {print $1}')
+    if [ ${#models_list[@]} -eq 0 ]; then
+        info "No models installed to replace"
+        return 0
+    fi
 
     echo ""
-    echo -e " ${BOLD}Current model: ${WHITE}$current_model${RESET}"
+    echo "==== Installed Models ===="
+    for model in "${models_list[@]}"; do
+        echo -e " ${WHITE}$i)${RESET} $model"
+        i=$((i+1))
+    done
     echo ""
-
-    # Ask if user wants to remove current model
-    read -rp " Remove current model '$current_model' before installing new? [y/N]: " remove_current
+    echo -e " ${WHITE}0)${RESET} Cancel"
+    read -rp " -> Select model to replace [0-${#models_list[@]}]: " choice
     echo ""
+    [ "$choice" != "0" ] || return 0
+    if ! [[ "$choice" =~ $UH_UINT ]] || [ "${#choice}" -gt 5 ] || [ "$choice" -gt "${#models_list[@]}" ]; then
+        info "invalid option; action skipped -skip"
+        return 0
+    fi
+    current_model="${models_list[$((choice-1))]}"
 
     # Select new model
     select_model || return 1
     [[ -n "$SELECTED_MODEL" ]] || return 0
 
-    # Remove current model if requested
-    if [[ "$remove_current" =~ ^[yY]$ ]]; then
-        if model_is_installed "$current_model"; then
-            info "Removing current model: $current_model"
-            docker exec ollama ollama rm "$current_model"
-            ok "Removed $current_model"
-        fi
+    # Remove the old model only after the new one is available
+    download_model || return 1
+    if [ "$current_model" != "$SELECTED_MODEL" ]; then
+        docker exec ollama ollama rm "$current_model"
+        ok "Removed $current_model"
     fi
-
-    # Download new model
-    download_model
 }
 
 # MODEL MENU
@@ -974,13 +1007,11 @@ install_opencode() {
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Installing nvm (Node Version Manager) for user: $local_user..."
         local nvm_tmp
         nvm_tmp=$(mktemp /tmp/nvm_install_XXXXXX.sh)
-        download_url="https://raw.githubusercontent.com/nvm-sh/nvm/master/install.sh"
-        if ! retry_cmd "download nvm installer" curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/master/install.sh -o "$nvm_tmp"; then
+        if ! download_file "download nvm installer" "https://raw.githubusercontent.com/nvm-sh/nvm/master/install.sh" "$nvm_tmp"; then
+            err "cannot download the nvm installer -abort"
             rm -f "$nvm_tmp"
             return 1
         fi
-        log "SAVED: install.sh"
-        download_url=""
         if ! head -1 "$nvm_tmp" | grep -qE '^#!((/usr)?/bin/(ba)?sh|/usr/bin/env (ba)?sh)'; then
             err "Downloaded nvm script is not shell code -abort"
             rm -f "$nvm_tmp"
@@ -995,8 +1026,6 @@ install_opencode() {
         fi
         rm -f "$nvm_tmp"
         ok "nvm installed"
-    else
-        :
     fi
 
     # Ensure Node.js LTS is installed via nvm
@@ -1008,10 +1037,9 @@ install_opencode() {
             return 1
         fi
         ok "Node.js LTS installed"
-    else
-        local node_ver
-        node_ver=$(sudo -u "$local_user" bash -c "source '$nvm_sh' && node --version" 2>/dev/null)
-        :
+    elif ! sudo -u "$local_user" bash -c "source '$nvm_sh' && node --version" >/dev/null 2>&1; then
+        err "Node.js is installed but does not run -abort"
+        return 1
     fi
 
     # pnpm is required (preferred over npm for security: avoids supply-chain attacks via hoisting)
@@ -1022,13 +1050,11 @@ install_opencode() {
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Installing pnpm..."
         local pnpm_tmp
         pnpm_tmp=$(mktemp /tmp/pnpm_install_XXXXXX.sh)
-        download_url="https://get.pnpm.io/install.sh"
-        if ! retry_cmd "download pnpm installer" curl -fsSL https://get.pnpm.io/install.sh -o "$pnpm_tmp"; then
+        if ! download_file "download pnpm installer" "https://get.pnpm.io/install.sh" "$pnpm_tmp"; then
+            err "cannot download the pnpm installer -abort"
             rm -f "$pnpm_tmp"
             return 1
         fi
-        log "SAVED: install.sh"
-        download_url=""
         if ! head -1 "$pnpm_tmp" | grep -qE '^#!((/usr)?/bin/(ba)?sh|/usr/bin/env (ba)?sh)'; then
             err "Downloaded pnpm script is not shell code -abort"
             rm -f "$pnpm_tmp"
@@ -1043,20 +1069,18 @@ install_opencode() {
         fi
         rm -f "$pnpm_tmp"
         ok "pnpm installed"
-    else
-        :
     fi
 
     # Verify pnpm version >= 11
     local pnpm_version pnpm_ver_full
     pnpm_ver_full=$(sudo -u "$local_user" bash -c "$pnpm_env; pnpm --version 2>/dev/null" || echo 'unknown')
-    pnpm_version=$(echo "$pnpm_ver_full" | grep -oE '^[0-9]+')
+    # major version number, empty if unknown
+    pnpm_version=$(echo "$pnpm_ver_full" | grep -oE '^[0-9]+' || true)
     if [ -z "$pnpm_version" ] || [ "$pnpm_version" -lt 11 ]; then
         err "pnpm 11+ required (found: $pnpm_ver_full) -abort"
         info "Upgrade with: pnpm self-update"
         return 1
     fi
-    :
 
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Installing via pnpm (official package)..."
     local pnpm_bin="/home/$local_user/.local/share/pnpm/bin/pnpm"
@@ -1101,13 +1125,11 @@ WRAPPER
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Installing via official install script as user: $local_user..."
     local install_tmp
     install_tmp=$(mktemp /tmp/opencode_install_XXXXXX.sh)
-    download_url="https://opencode.ai/install"
-    if ! retry_cmd "download OpenCode installer" curl -fsSL https://opencode.ai/install -o "$install_tmp"; then
+    if ! download_file "download OpenCode installer" "https://opencode.ai/install" "$install_tmp"; then
+        err "cannot download the OpenCode installer -abort"
         rm -f "$install_tmp"
         return 1
     fi
-    log "SAVED: install"
-    download_url=""
     # Verify the downloaded file is a valid shell script (sanity check)
     if ! head -1 "$install_tmp" | grep -qE '^#!((/usr)?/bin/(ba)?sh|/usr/bin/env (ba)?sh)'; then
         err "Downloaded opencode script is not shell code -abort"
@@ -1231,7 +1253,7 @@ uninstall_opencode() {
                 sed -i '/NVM_DIR\/nvm\.sh/d' "$config"
                 sed -i '/NVM_DIR\/bash_completion/d' "$config"
                 # Remove the pnpm block only when all five lines match the installer's text
-                sed -i '/^export PNPM_HOME=/{N;N;N;N;/\ncase ":\$PATH:" in\n  \*":\$PNPM_HOME:"\*) ;;\n  \*) export PATH="\$PNPM_HOME:\$PATH" ;;\nesac$/d}' "$config"
+                sed -i '/^export PNPM_HOME="[^"]\+"$/{N;N;N;N;/\ncase ":\$PATH:" in\n  \*\?":\$PNPM_HOME\(\/bin\|\):"\*) ;;\n  \*) export PATH="\$PNPM_HOME\1:\$PATH" ;;\nesac$/d}' "$config"
                 # Remove the "# pnpm" and "# pnpm end" markers written by the pnpm installer
                 sed -i '/^# pnpm$/d; /^# pnpm end$/d' "$config"
                 # Remove blank lines left at the end of the file
@@ -1266,12 +1288,9 @@ update_opencode() {
             return 1
         fi
 
-        # Rebuild the nvm wrapper around the updated real binary if needed
+        # wrap the pnpm launcher so it runs with the nvm environment
         local opencode_bin="$pnpm_home/bin/opencode"
-        if [ -f "${opencode_bin}.real" ]; then
-            # Wrapper already exists -- nothing extra to do
-            :
-        elif [ -f "$opencode_bin" ]; then
+        if [ -f "$opencode_bin" ] && ! grep -q 'NVM_DIR' "$opencode_bin"; then
             mv "$opencode_bin" "${opencode_bin}.real"
             cat > "$opencode_bin" << WRAPPER
 #!/bin/bash
@@ -1301,13 +1320,11 @@ WRAPPER
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: pnpm package missing, reinstalling..."
         local update_tmp
         update_tmp=$(mktemp /tmp/opencode_update_XXXXXX.sh)
-        download_url="https://opencode.ai/install"
-        if ! retry_cmd "download OpenCode installer" curl -fsSL https://opencode.ai/install -o "$update_tmp"; then
+        if ! download_file "download OpenCode installer" "https://opencode.ai/install" "$update_tmp"; then
+            err "cannot download the OpenCode installer -abort"
             rm -f "$update_tmp"
             return 1
         fi
-        log "SAVED: install"
-        download_url=""
         if ! head -1 "$update_tmp" | grep -qE '^#!((/usr)?/bin/(ba)?sh|/usr/bin/env (ba)?sh)'; then
             err "Downloaded opencode script is not shell code -abort"
             rm -f "$update_tmp"
@@ -1725,7 +1742,7 @@ install_opencode_desktop() {
     asset_tmp=$(mktemp "/tmp/opencode_desktop_XXXXXX.${ext}")
 
     info "Downloading: $(basename "$url")"
-    if ! retry_cmd "download desktop package" curl -fL --progress-bar "$url" -o "$asset_tmp"; then
+    if ! download_file "download desktop package" "$url" "$asset_tmp" --progress-bar; then
         err "Failed to download OpenCode Desktop -abort"
         rm -f "$asset_tmp"
         return 1
@@ -1782,7 +1799,6 @@ install_opencode_desktop() {
             echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Installing libfuse2 (required by AppImage)..."
             retry_cmd "update package lists" apt-get update -qq 2>/dev/null || true
             retry_cmd "install packages" apt-get install -y libfuse2 &>/dev/null || abort "package installation failed -abort"
-            :
         fi
 
         sudo -u "$local_user" bash -c "mkdir -p '$OPENCODE_DESKTOP_APPIMAGE_DIR'"
@@ -1865,7 +1881,7 @@ update_opencode_desktop() {
     asset_tmp=$(mktemp "/tmp/opencode_desktop_update_XXXXXX.${ext}")
 
     info "Downloading: $(basename "$url")"
-    if ! retry_cmd "download desktop package" curl -fL --progress-bar "$url" -o "$asset_tmp"; then
+    if ! download_file "download desktop package" "$url" "$asset_tmp" --progress-bar; then
         err "Failed to download OpenCode Desktop -abort"
         rm -f "$asset_tmp"
         return 1
@@ -1958,7 +1974,6 @@ uninstall_opencode_desktop() {
             info "Try manually: apt-get purge -y $pkg_name"
             return 1
         fi
-        apt-get autoremove -y || true
         ok "OpenCode Desktop package removed ($pkg_name)"
     else
         rm -f "$OPENCODE_DESKTOP_APPIMAGE_PATH"
@@ -2034,8 +2049,6 @@ uninstall_open_webui() {
     detect_native_components
     if [ "$NATIVE_OPENWEBUI" = true ]; then
         remove_native_components
-    else
-        :
     fi
 }
 
@@ -2081,8 +2094,6 @@ uninstall_ollama_container() {
     detect_native_components
     if [ "$NATIVE_OLLAMA" = true ]; then
         remove_native_components
-    else
-        :
     fi
 }
 
@@ -2169,8 +2180,6 @@ uninstall_all() {
             warn "Compose down failed, containers may remain -alert"
             cleanup_failed+=("ai-stack-containers")
         fi
-    else
-        :
     fi
 
     # Portainer
@@ -2196,8 +2205,6 @@ uninstall_all() {
         else
             warn "Portainer removal incomplete -alert"
         fi
-    else
-        :
     fi
 
     # Docker
@@ -2219,7 +2226,6 @@ uninstall_all() {
             fi
             rm -rf /var/lib/docker
             rm -f /etc/apt/sources.list.d/docker.list
-            apt autoremove -y
             apt-get clean
             if [ ${#purge_failed[@]} -gt 0 ]; then
                 warn "Docker data removed, packages pending -alert"
@@ -2228,6 +2234,19 @@ uninstall_all() {
             fi
         else
             info "Docker kept"
+            # remove the downloaded images
+            local entry
+            for entry in "Ollama|ollama/ollama:latest" \
+                "Open Web UI|ghcr.io/open-webui/open-webui:main" \
+                "Portainer|portainer/portainer-ce:lts"; do
+                docker image inspect "${entry#*|}" >/dev/null 2>&1 || continue
+                if docker rmi "${entry#*|}" >/dev/null 2>&1; then
+                    ok "${entry%%|*} image removed"
+                else
+                    warn "${entry%%|*} image not removed -alert"
+                    cleanup_failed+=("${entry#*|}")
+                fi
+            done
         fi
     else
         info "Not installed -skip"
@@ -2248,8 +2267,6 @@ uninstall_all() {
         else
             info "Data kept"
         fi
-    else
-        :
     fi
 
     # Native installations outside Docker
@@ -2347,6 +2364,52 @@ status_all() {
     info "Base directory: ${AI_BASE_DIR}"
 }
 
+# DOCKER UPDATE
+# Upgrade the installed Docker packages, then recreate Portainer
+update_docker_portainer() {
+    local pkg docker_pkgs=()
+    for pkg in docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker.io; do
+        [[ "$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null)" != *"ok installed"* ]] || docker_pkgs+=("$pkg")
+    done
+    if [ ${#docker_pkgs[@]} -gt 0 ]; then
+        retry_cmd "update package lists" apt-get update -qq || abort "package list update failed -abort"
+        retry_cmd "update packages" apt-get install --only-upgrade -y "${docker_pkgs[@]}" >/dev/null 2>&1 || abort "package installation failed -abort"
+    fi
+
+    # Download the image, then recreate the container
+    retry_cmd "download Portainer image" docker pull portainer/portainer-ce:lts \
+        || abort "cannot download Portainer image -abort"
+    docker stop portainer >/dev/null 2>&1 || true
+    docker rm portainer >/dev/null 2>&1 || true
+    docker run -d -p ${PORTAINER_PORT}:9000 --name portainer --restart=always \
+        -v /var/run/docker.sock:/var/run/docker.sock \
+        -v portainer_data:/data portainer/portainer-ce:lts >/dev/null \
+        || abort "cannot start Portainer -abort"
+    docker image prune -f >/dev/null
+}
+
+# AI UPDATE
+# Update the Ollama and Open WebUI containers, then every installed model
+update_ai_containers() {
+    local models_list=() model attempt
+    retry_cmd "download Ollama image" docker pull ollama/ollama:latest \
+        || abort "cannot download Ollama image -abort"
+    retry_cmd "download Open WebUI image" docker pull ghcr.io/open-webui/open-webui:main \
+        || abort "cannot download Open WebUI image -abort"
+    docker compose up -d || abort "cannot start AI containers -abort"
+    docker image prune -f >/dev/null
+
+    for attempt in {1..30}; do
+        docker exec ollama ollama list &>/dev/null && break
+        [ "$attempt" -lt 30 ] || { warn "Ollama not responding; models not updated -alert"; return 0; }
+        sleep 2
+    done
+    mapfile -t models_list < <(docker exec ollama ollama list 2>/dev/null | awk 'NR > 1 {print $1}')
+    for model in "${models_list[@]}"; do
+        docker exec ollama ollama pull "$model" || warn "cannot update $model -alert"
+    done
+}
+
 # UPDATES
 # Update the installed AI stack components
 update_components() {
@@ -2375,41 +2438,18 @@ update_components() {
     case "$update_opt" in
         1)
             echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Updating EVERYTHING..."
-            retry_cmd "download Ollama image" docker pull ollama/ollama:latest
-            retry_cmd "download Open WebUI image" docker pull ghcr.io/open-webui/open-webui:main
-            docker compose up -d --pull always
-            echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Updating Portainer..."
-            docker stop portainer >/dev/null 2>&1 || true
-            docker rm portainer >/dev/null 2>&1 || true
-            retry_cmd "download Portainer image" docker pull portainer/portainer-ce:lts
-            docker run -d -p ${PORTAINER_PORT}:9000 --name portainer --restart=always \
-                -v /var/run/docker.sock:/var/run/docker.sock \
-                -v portainer_data:/data portainer/portainer-ce:lts >/dev/null
-
-            docker image prune -f >/dev/null
+            update_docker_portainer
+            update_ai_containers
             ok "Full stack updated"
             ;;
         2)
             echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Updating Ollama, LLM and Web UI..."
-            retry_cmd "download Ollama image" docker pull ollama/ollama:latest
-            retry_cmd "download Open WebUI image" docker pull ghcr.io/open-webui/open-webui:main
-            docker compose up -d --pull always
-            docker image prune -f >/dev/null
+            update_ai_containers
             ok "AI components updated"
             ;;
         3)
             echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Updating Docker Engine & Portainer..."
-            retry_cmd "update package lists" apt-get update -qq || abort "package list update failed -abort"
-            retry_cmd "update packages" apt-get install --only-upgrade -y docker-ce docker-ce-cli containerd.io >/dev/null 2>&1 || abort "package installation failed -abort"
-
-            docker stop portainer >/dev/null 2>&1 || true
-            docker rm portainer >/dev/null 2>&1 || true
-            retry_cmd "download Portainer image" docker pull portainer/portainer-ce:lts
-            docker run -d -p ${PORTAINER_PORT}:9000 --name portainer --restart=always \
-                -v /var/run/docker.sock:/var/run/docker.sock \
-                -v portainer_data:/data portainer/portainer-ce:lts >/dev/null
-
-            docker image prune -f >/dev/null
+            update_docker_portainer
             ok "Docker and Portainer updated"
             ;;
         0)
@@ -2422,7 +2462,6 @@ update_components() {
     esac
 
     echo ""
-    :
     info "Refresh Open WebUI with Ctrl+F5 after changes"
     finish
 }
@@ -2439,6 +2478,7 @@ install_all() {
     [ "$NATIVE_OLLAMA" = true ] && native_warn=true
     [ "$NATIVE_OPENWEBUI" = true ] && native_warn=true
     [ "$NATIVE_PORTAINER" = true ] && native_warn=true
+    [ "$WEBUI_PORT_USED" = true ] && native_warn=true
 
     if [ "$native_warn" = true ]; then
         echo ""
@@ -2448,6 +2488,7 @@ install_all() {
         echo ""
         [ "$NATIVE_OLLAMA" = true ] && warn "Ollama is installed natively on this system -alert"
         [ "$NATIVE_OPENWEBUI" = true ] && warn "Open WebUI is installed natively -alert"
+        [ "$WEBUI_PORT_USED" = true ] && warn "A service is using port ${OPEN_WEBUI_PORT} outside Docker -alert"
         [ "$NATIVE_PORTAINER" = true ] && warn "A service is using port ${PORTAINER_PORT} outside Docker -alert"
         echo ""
         echo -e " ${DIM}These may conflict with Docker-based installation${RESET}"
@@ -2583,19 +2624,22 @@ install_lmstudio() {
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Installing libfuse2 (required by AppImage)..."
         retry_cmd "update package lists" apt-get update -qq 2>/dev/null || true
         retry_cmd "install packages" apt-get install -y libfuse2 &>/dev/null || abort "package installation failed -abort"
-        :
     fi
 
     # Download AppImage
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Downloading LM Studio AppImage..."
     sudo -u "$local_user" bash -c "mkdir -p \"${AI_BASE_DIR}/lmstudio\""
-    if ! retry_cmd "download LM Studio" curl -fL --progress-bar "https://lmstudio.ai/download/latest/linux/x64?format=AppImage" -o "${AI_BASE_DIR}/lmstudio/LMStudio.AppImage"; then
+    # download as .part and rename it when complete
+    local appimage="${AI_BASE_DIR}/lmstudio/LMStudio.AppImage"
+    if ! download_file "download LM Studio" "https://lmstudio.ai/download/latest/linux/x64?format=AppImage" \
+        "$appimage.part" --progress-bar; then
         err "Failed to download LM Studio -abort"
-        rm -f "${AI_BASE_DIR}/lmstudio/LMStudio.AppImage"
+        rm -f "$appimage.part"
         return 1
     fi
-    chown "$local_user" "${AI_BASE_DIR}/lmstudio/LMStudio.AppImage"
-    chmod +x "${AI_BASE_DIR}/lmstudio/LMStudio.AppImage"
+    chown "$local_user" "$appimage.part"
+    chmod +x "$appimage.part"
+    mv -f -- "$appimage.part" "$appimage"
 
     # Create desktop entry for the local user
     local desktop_dir="/home/$local_user/.local/share/applications"
@@ -2630,6 +2674,7 @@ uninstall_lmstudio() {
 
     local found=false
     [ -f "${AI_BASE_DIR}/lmstudio/LMStudio.AppImage" ] && found=true
+    [ -f "${AI_BASE_DIR}/lmstudio/LMStudio.AppImage.part" ] && found=true
     [ -f "/usr/local/bin/lmstudio" ] && found=true
     [ -f "/home/$local_user/.local/share/applications/lmstudio.desktop" ] && found=true
 
@@ -2638,7 +2683,7 @@ uninstall_lmstudio() {
         return 0
     fi
 
-    rm -f "${AI_BASE_DIR}/lmstudio/LMStudio.AppImage"
+    rm -f "${AI_BASE_DIR}/lmstudio/LMStudio.AppImage" "${AI_BASE_DIR}/lmstudio/LMStudio.AppImage.part"
     rmdir "${AI_BASE_DIR}/lmstudio" 2>/dev/null || true
     rm -f "/usr/local/bin/lmstudio"
     rm -f "/home/$local_user/.local/share/applications/lmstudio.desktop"

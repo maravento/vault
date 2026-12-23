@@ -72,11 +72,11 @@ def same_domain(url, base_domain):
 
 def email_in_html(email, html):
     pattern = (r'(?<![A-Za-z0-9._%+\-])' + re.escape(email)
-               + r'(?![A-Za-z0-9._%+\-@])')
+               + r'(?![A-Za-z0-9_%+\-@]|\.[A-Za-z0-9])')
     return bool(re.search(pattern, html, re.IGNORECASE))
 
 
-def process_page(url, email, session):
+def process_page(url, email, session, is_start):
     try:
         resp = session.get(url, timeout=REQUEST_TIMEOUT, allow_redirects=True,
                            verify=VERIFY_SSL)
@@ -86,7 +86,8 @@ def process_page(url, email, session):
         soup = BeautifulSoup(html, "html.parser")
         found = email_in_html(email, html)
         links = set()
-        domain = urlparse(url).netloc
+        # The start page may redirect: its final domain is the one to crawl
+        domain = urlparse(resp.url if is_start else url).netloc
         for tag in soup.find_all("a", href=True):
             try:
                 href = urljoin(resp.url, tag["href"])
@@ -126,7 +127,8 @@ def scan():
         visited.add(current_url)
         count += 1
         print(f"[{count:>4}] {current_url}")
-        found, new_links = process_page(current_url, TARGET_EMAIL, session)
+        found, new_links = process_page(current_url, TARGET_EMAIL, session,
+                                        count == 1)
         if found:
             matches.append(current_url)
             print(f"        ✅ EMAIL FOUND!")

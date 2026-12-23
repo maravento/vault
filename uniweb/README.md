@@ -21,13 +21,13 @@
 
 | File | OS | Size |
 | :---: | :---: | :---: |
-| [uniweb.exe (.zip)](https://mega.nz/file/qQdEnSJJ#sExJCzqSCqICulNJt0YOGMdxYss4d-tGYl78mtMi4MA) | Windows 10/11 x64 | 592,5 MB |
+| [uniweb.exe (.zip)](https://mega.nz/file/rYNWERQb#EWivrVFqxvQO6XlL8V1r3ZtUvQJWkCakgmntd-de-dY) | Windows 10/11 x64 | 592,9 MB |
 
 | Package | Version | Path |
 | :---: | :---: | :---: |
 | uniCenta oPOS Web Server | 4.5.4 | <code>C:\uniweb\uniCenta-WEBSERVER</code> |
 | MySQL Server | 5.7.44 x64 | <code>C:\uniweb\mysql</code> |
-| HeidiSQL Portable | 12.22 x64 | <code>C:\uniweb\HeidiSQL</code> |
+| HeidiSQL Portable | 12.23 x64 | <code>C:\uniweb\HeidiSQL</code> |
 | Java SE Runtime Environment | 8u513 x64 | System |
 | Visual C++ Redistributable AIO | 0.107.0 | System |
 

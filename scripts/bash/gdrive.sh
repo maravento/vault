@@ -28,6 +28,7 @@ fi
 # REQUIREMENTS
 # ------------------------------------------------------------------------------
 
+# path for cron
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # awk is a command, not a package: check it before its first use
@@ -42,7 +43,7 @@ if ! flock -n 200; then
 fi
 
 # dependencies
-for dep in libcurl3-gnutls libfuse2t64 libsqlite3-0 fuse3 util-linux coreutils grep; do
+for dep in libfuse2t64 libsqlite3-0 fuse3 util-linux coreutils grep; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: dependency '$dep' is not installed -abort" >&2
         exit 1
@@ -102,14 +103,11 @@ echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: using local user: $local_user"
 # ------------------------------------------------------------------------------
 
 GD="/home/$local_user/gdrive"
-if [ -e "$GD" ] && [ ! -d "$GD" ]; then
-    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: $GD exists but is not a directory -abort" >&2
-    exit 1
-fi
-if [ ! -d "$GD" ]; then
-    mkdir -p "$GD"
-    chmod 755 "$GD"
-fi
+
+# Reads the kernel mount table, so a mount whose process died also counts
+is_mounted() {
+    findmnt --kernel --noheadings --mountpoint "$1" >/dev/null 2>&1
+}
 
 # ------------------------------------------------------------------------------
 # ACTIONS
@@ -121,10 +119,22 @@ echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: gdrive start..."
 case "${1:-}" in
 --start)
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: mounting Google Drive..."
-    if mountpoint -q "$GD"; then
+    if is_mounted "$GD"; then
+        if [ ! -d "$GD" ]; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: Google Drive mount is broken; run --stop first -abort" >&2
+            exit 1
+        fi
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Google Drive already mounted -skip"
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: gdrive done"
         exit 0
+    fi
+    if [ -e "$GD" ] && [ ! -d "$GD" ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: $GD exists but is not a directory -abort" >&2
+        exit 1
+    fi
+    if [ ! -d "$GD" ] && ! { mkdir -p "$GD" && chmod 755 "$GD"; }; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot create $(basename "$GD") folder -abort" >&2
+        exit 1
     fi
     if ! google-drive-ocamlfuse "$GD" 200>&-; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot mount Google Drive -abort" >&2
@@ -136,7 +146,7 @@ case "${1:-}" in
     ;;
 --stop)
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: unmounting Google Drive..."
-    if ! mountpoint -q "$GD"; then
+    if ! is_mounted "$GD"; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Google Drive not mounted -skip"
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: gdrive done"
         exit 0

@@ -44,13 +44,18 @@ fi
 # FUNCTIONS
 # ------------------------------------------------------------------------------
 
+# Function to show file names literally in zenity, which reads text as markup
+escape_markup() {
+    printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g'
+}
+
 show_error() {
-    zenity --error --title="Make SHA256" --text="$1"
+    zenity --error --title="Make SHA256" --text="$(escape_markup "$1")"
     exit 1
 }
 
 show_info() {
-    zenity --info --title="Make SHA256" --text="$1"
+    zenity --info --title="Make SHA256" --text="$(escape_markup "$1")"
 }
 
 # ------------------------------------------------------------------------------
@@ -71,11 +76,11 @@ elif [ "$#" -gt 0 ]; then
 else
     selection=$(zenity --file-selection \
                        --multiple \
-                       --separator='|' \
+                       --separator=$'\n' \
                        --title="Select files to create checksums for")
     zenity_exit=$?
     [ "$zenity_exit" -ne 0 ] && exit 0
-    IFS='|' read -r -a files <<< "$selection"
+    IFS=$'\n' read -d '' -r -a files <<< "$selection"
 fi
 
 if [ "${#files[@]}" -eq 0 ]; then
@@ -105,7 +110,7 @@ fi
 
 choice=$(zenity --list \
                --title="SHA256 Checksum Generation" \
-               --text="$dialog_text" \
+               --text="$(escape_markup "$dialog_text")" \
                --radiolist \
                --column="Select" \
                --column="Option" \
@@ -140,7 +145,7 @@ fi
 if [ "$choice" = "auto" ] && [ -e "$checksum_file" ]; then
     if ! zenity --question \
                 --title="File Exists" \
-                --text="Checksum file already exists:\n$(basename "$checksum_file")\n\nDo you want to overwrite it?"; then
+                --text="Checksum file already exists:\n$(escape_markup "$(basename "$checksum_file")")\n\nDo you want to overwrite it?"; then
         show_info "Operation cancelled."
         exit 0
     fi
@@ -189,13 +194,11 @@ done
 
         if hash=$(sha256sum < "$actual_file" 2>/dev/null); then
             checksum_only=$(echo "$hash" | awk '{print $1}')
-            printf '%s %s\n' "$checksum_only" "$file_path" >> "$out_file"
+            printf '%s  %s\n' "$checksum_only" "$file_path" >> "$out_file"
         else
             exit 1
         fi
     done < "$manifest_file"
-
-    mv -f "$out_file" "$checksum_file" || exit 1
 
     echo "100"
     echo "# Complete!"
@@ -210,9 +213,15 @@ done
 # END
 # ------------------------------------------------------------------------------
 
-progress_exit=$?
+pipe_status=("${PIPESTATUS[@]}")
 
-if [ "$progress_exit" -eq 0 ] && [ -s "$checksum_file" ]; then
+# Cancel button
+if [ "${pipe_status[1]}" -ne 0 ]; then
+    show_info "Operation cancelled."
+    exit 0
+fi
+
+if [ "${pipe_status[0]}" -eq 0 ] && [ -s "$out_file" ] && mv -f "$out_file" "$checksum_file"; then
     file_count=$(wc -l < "$checksum_file")
     show_info "SUCCESS\n\nChecksum file created: $(basename "$checksum_file")\nFiles processed: $file_count\nLocation: $(dirname "$checksum_file")\n\nYou can now use this file to verify the integrity of your files."
 else

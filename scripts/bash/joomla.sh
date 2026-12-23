@@ -181,7 +181,41 @@ get_file() {
     return 1
 }
 
-# dependencies (network checks, before the menu)
+# conflicting packages
+check_conflicts() {
+    local role="$1"; shift
+    local found=() dep_pkg
+    for dep_pkg in "$@"; do
+        if dpkg-query -W -f='${Status}' "$dep_pkg" 2>/dev/null | grep -q "ok installed"; then
+            found+=("$dep_pkg")
+        fi
+    done
+    if [ "${#found[@]}" -gt 0 ]; then
+        for dep_pkg in "${found[@]}"; do
+            echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: conflicting $role: $dep_pkg -alert"
+        done
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: [1/2] apt purge can delete ALL its databases"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: [2/2] back them up and verify the copy first -alert"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: remove them with apt purge -abort" >&2
+        exit 1
+    fi
+}
+
+echo ""
+echo "==== Joomla Installation Menu ===="
+echo "1) Install Joomla & dependencies"
+echo "2) Delete Joomla"
+echo "3) Delete MySQL/Apache2/PHP/mkcert"
+echo "4) Exit"
+read -r -p "Select an option [1-4]: " OPTION
+echo ""
+
+# Conflicts first: nothing is installed or changed if MariaDB is present
+if [ "$OPTION" = 1 ] && [ ! -d "/var/www/html/joomla" ]; then
+    check_conflicts database mariadb-server mariadb-server-core mariadb-client mariadb-client-core
+fi
+
+# dependencies
 net_checked=0
 for dep in iproute2 libc-bin coreutils grep sed unzip curl; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
@@ -246,8 +280,8 @@ install_joomla() {
         esac
     fi
 
-    ROOTPASS=$(read_password "Set the password for the MySQL root user: ") || exit 1
-    DBPASS=$(read_password "Set the password for the MySQL joomla user: ") || exit 1
+    ROOTPASS=$(read_password "MySQL root password (if it already has one, the current one): ") || exit 1
+    DBPASS=$(read_password "joomla_user password (if it already exists, the current one): ") || exit 1
 
     # Escape backslashes and single quotes for safe embedding in SQL string literals
     SQL_ROOTPASS="${ROOTPASS//\\/\\\\}"
@@ -289,11 +323,11 @@ install_joomla() {
             echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot back up $PHP_INI -abort" >&2
             exit 1
         fi
-        sed -i 's/^memory_limit = .*/memory_limit = 512M/' "$PHP_INI"
-        sed -i 's/^max_execution_time = .*/max_execution_time = 300/' "$PHP_INI"
-        sed -i 's/^output_buffering = .*/output_buffering = off/' "$PHP_INI"
-        sed -i 's~^;date.timezone =.*~date.timezone = America/Bogota~' "$PHP_INI"
-        install_php_hardening "$PHP_INI" || {
+        { sed -i -e 's/^memory_limit = .*/memory_limit = 512M/' \
+            -e 's/^max_execution_time = .*/max_execution_time = 300/' \
+            -e 's/^output_buffering = .*/output_buffering = off/' \
+            -e 's~^;date.timezone =.*~date.timezone = America/Bogota~' "$PHP_INI" \
+            && install_php_hardening "$PHP_INI"; } || {
             echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot edit $PHP_INI -abort" >&2
             exit 1
         }
@@ -302,12 +336,15 @@ install_joomla() {
         echo "$PHP_INI Not found"
     fi
 
-    retry_cmd "install packages" apt install mysql-server -y
+    retry_cmd "install packages" apt install mysql-server --no-remove -y || {
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot install MySQL -abort" >&2
+        exit 1
+    }
     dpkg --configure -a
     retry_cmd "install packages" apt install -f
 
     secure_sql=$(cat <<EOF
-ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '${SQL_ROOTPASS}';
+ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY '${SQL_ROOTPASS}';
 DELETE FROM mysql.user WHERE User='';
 DROP DATABASE IF EXISTS test;
 DELETE FROM mysql.db WHERE Db='test' OR Db='test\\_%';
@@ -353,8 +390,16 @@ EOF
             echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot create joomla_user -abort" >&2
             exit 1
         }
-    else
+    elif DB_ERROR=$(mysql -u joomla_user -p"${DBPASS}" joomla_db -e "SELECT 1" 2>&1 >/dev/null); then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: joomla_user exists -skip"
+    elif [[ "$DB_ERROR" == *"ERROR 1045 "* ]]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] joomla_user exists with another password" >&2
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [2/2] use its current password -abort" >&2
+        exit 1
+    else
+        DB_ERROR="${DB_ERROR##*ERROR }"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: joomla_user cannot open joomla_db: error ${DB_ERROR%%[ :]*} -abort" >&2
+        exit 1
     fi
 
     LATEST_VERSION=$(curl -sf "https://api.github.com/repos/joomla/joomla-cms/releases/latest" | grep -oP '"tag_name": "\K[0-9.]+')
@@ -373,12 +418,19 @@ EOF
 
     get_file "$DOWNLOAD_URL" joomla.zip || exit 1
 
-    mkdir -p /var/www/html/joomla
+    # Removes the folder created here if the installation does not finish
+    trap '' INT TERM
+    if ! mkdir /var/www/html/joomla; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot create the Joomla folder -abort" >&2
+        exit 1
+    fi
+    trap 'rm -rf /var/www/html/joomla' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
 
     if ! unzip joomla.zip -d /var/www/html/joomla; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot extract joomla.zip -abort" >&2
         rm -f joomla.zip
-        rm -rf /var/www/html/joomla
         exit 1
     fi
 
@@ -405,7 +457,10 @@ EOF
         mkcert -install
     fi
 
-    mkcert localhost
+    if ! mkcert localhost; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot create the certificate -abort" >&2
+        exit 1
+    fi
     if ! { mkdir -p /etc/ssl/certs && mv localhost.pem /etc/ssl/certs/; }; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot publish certificate -abort" >&2
         exit 1
@@ -415,19 +470,20 @@ EOF
         exit 1
     fi
 
-    cat <<EOF | tee /etc/apache2/sites-available/joomla.conf > /dev/null
+    cat > /etc/apache2/sites-available/joomla.conf <<EOF || {
+# Joomla answers only to this server, on every site that serves its folder
+<Directory /var/www/html/joomla>
+    Options Indexes FollowSymLinks
+    AllowOverride All
+    Require local
+    php_admin_flag file_uploads On
+    php_admin_value upload_max_filesize 256M
+    php_admin_value post_max_size 256M
+</Directory>
+
 <VirtualHost *:80>
     ServerAdmin joomla_user@localhost
     DocumentRoot /var/www/html
-
-    <Directory /var/www/html/joomla>
-        Options Indexes FollowSymLinks
-        AllowOverride All
-        Require all granted
-        php_admin_flag file_uploads On
-        php_admin_value upload_max_filesize 256M
-        php_admin_value post_max_size 256M
-    </Directory>
 
     ErrorLog \${APACHE_LOG_DIR}/joomla_error.log
     CustomLog \${APACHE_LOG_DIR}/joomla_access.log combined
@@ -441,25 +497,30 @@ EOF
     SSLCertificateFile /etc/ssl/certs/localhost.pem
     SSLCertificateKeyFile /etc/ssl/private/localhost-key.pem
 
-    <Directory /var/www/html/joomla>
-        Options Indexes FollowSymLinks
-        AllowOverride All
-        Require all granted
-        php_admin_flag file_uploads On
-        php_admin_value upload_max_filesize 256M
-        php_admin_value post_max_size 256M
-    </Directory>
-
     ErrorLog \${APACHE_LOG_DIR}/joomla_error.log
     CustomLog \${APACHE_LOG_DIR}/joomla_access.log combined
 </VirtualHost>
 EOF
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot write joomla.conf -abort" >&2
+        exit 1
+    }
 
-    a2ensite joomla.conf
-    a2enmod ssl
-    a2enmod rewrite
-    systemctl reload apache2
+    if ! { a2enmod ssl && a2enmod rewrite && a2ensite joomla.conf \
+        && apache2ctl configtest; }; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot enable the Joomla site -abort" >&2
+        exit 1
+    fi
+    if ! systemctl reload-or-restart apache2; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot reload Apache -abort" >&2
+        exit 1
+    fi
+    if ! curl -skf --noproxy '*' --max-time 10 --retry 5 --retry-delay 1 \
+        --retry-connrefused -o /dev/null https://localhost/joomla/; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: Joomla does not answer at localhost -abort" >&2
+        exit 1
+    fi
 
+    trap - EXIT INT TERM
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Joomla installed and Apache reloaded"
     echo "Access: https://localhost/joomla"
     echo "Config: https://localhost/joomla/administrator/index.php"
@@ -509,57 +570,71 @@ confirm_component() {
     [[ "$answer" =~ ^[Yy]$ ]]
 }
 
-# Removes one component; logs a WARNING if apt cannot purge its packages
+# Lists the installed packages whose whole name matches the expression in "$1"
+component_packages() {
+    dpkg-query -W -f='${db:Status-Status} ${Package}\n' | awk -v names="^($1)\$" \
+        '$1 != "not-installed" && $1 != "config-files" && $2 ~ names {print $2}'
+}
+
+# Purges the packages in "$2" only if apt changes no other package
 purge_component() {
-    local label="$1"; shift
-    if ! apt purge --auto-remove -y "$@"; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: $label data removed, packages pending -alert"
+    local label="$1" packages="$2" changes others
+    if ! changes=$(apt-get -s purge $packages); then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: $label kept, apt cannot check it -alert"
+        return 1
+    fi
+    others=$(awk '/^(Inst|Remv|Purg) / {print $2}' <<< "$changes" | grep -vxF "$packages" | sort -u)
+    if [ -n "$others" ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: $label kept, apt would change others -alert"
+        echo "Other packages affected:" $others
+        return 1
+    fi
+    if ! apt-get purge -y $packages; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: $label purge failed, data kept -alert"
         return 1
     fi
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: $label removed"
 }
 
-# Each stack is confirmed on its own: the user may keep any of them. Each one
-# removes only the packages install_joomla installed for it; --auto-remove
-# takes the dependencies apt pulled in with them
+# Asks "$2" about the packages that match "$3"; the paths after it are deleted
+# only when those packages are gone
+remove_component() {
+    local label="$1" question="$2" packages
+    packages=$(component_packages "$3")
+    if [ -z "$packages" ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: $label not installed -skip"
+        return 0
+    fi
+    echo "$label packages:" $packages
+    if ! confirm_component "$question"; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: $label kept -skip"
+        return 0
+    fi
+    purge_component "$label" "$packages" && rm -rf "${@:4}"
+}
+
+# Each stack is confirmed on its own: the user may keep any of them. PHP goes
+# before Apache2 because its module depends on it. Shared libraries are kept.
 delete_dependencies() {
-    if confirm_component "Remove MySQL? It deletes ALL databases in /var/lib/mysql"; then
-        systemctl stop mysql 2>/dev/null
-        purge_component MySQL mysql-server
-        rm -rf /etc/mysql /var/lib/mysql /var/log/mysql 2>/dev/null
-    else
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: MySQL kept -skip"
-    fi
-    if confirm_component "Remove Apache2? It deletes ALL sites in /var/www/html"; then
-        systemctl stop apache2 2>/dev/null
-        purge_component Apache2 apache2 apache2-bin apache2-data apache2-doc apache2-utils
-        rm -rf /etc/apache2 /var/www/html /var/log/apache2 2>/dev/null
-    else
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Apache2 kept -skip"
-    fi
-    if confirm_component "Remove PHP and the modules Joomla installed?"; then
-        purge_component PHP php php-mysql php-xml php-mbstring php-curl php-zip php-gd \
-            libapache2-mod-php php-cli php-intl php-bcmath
-        rm -rf /etc/php /var/lib/php 2>/dev/null
-    else
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: PHP kept -skip"
-    fi
-    if confirm_component "Remove mkcert and its localhost certificate?"; then
+    local nss_package
+    remove_component MySQL "Remove MySQL? It deletes ALL databases in /var/lib/mysql" \
+        'mysql-server(-core)?(-[0-9.]+)?' \
+        /var/lib/mysql /var/log/mysql
+    remove_component PHP "Remove PHP and the modules Joomla installed?" \
+        '(libapache2-mod-)?php[0-9.]*|php[0-9.]*-(common|cli|opcache|readline|mysql|xml|mbstring|curl|zip|gd|intl|bcmath)' \
+        /etc/php /var/lib/php
+    remove_component Apache2 "Remove Apache2? It deletes ALL sites in /var/www/html" \
+        'apache2(-bin|-data|-doc|-utils)?' \
+        /etc/apache2 /var/www/html /var/log/apache2
+
+    nss_package=$(component_packages libnss3-tools)
+    if confirm_component "Remove mkcert, its localhost certificate and libnss3-tools?"; then
         rm -f /usr/local/bin/mkcert /etc/ssl/certs/localhost.pem /etc/ssl/private/localhost-key.pem
-        purge_component mkcert libnss3-tools
+        [ -z "$nss_package" ] || purge_component libnss3-tools "$nss_package"
     else
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: mkcert kept -skip"
     fi
 }
-
-echo ""
-echo "==== Joomla Installation Menu ===="
-echo "1) Install Joomla & dependencies"
-echo "2) Delete Joomla"
-echo "3) Delete MySQL/Apache2/PHP/mkcert"
-echo "4) Exit"
-read -r -p "Select an option [1-4]: " OPTION
-echo ""
 
 # ------------------------------------------------------------------------------
 # MENU

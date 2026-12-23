@@ -312,25 +312,34 @@ touch "$out_file"
 
 # LOCAL IP PURGE
 # Remove listed addresses that belong to an excluded LAN or WAN network
-purged=0
-clean_file=$(mktemp) || {
+local_ips=()
+clean_file=$(mktemp "${out_file}.XXXXXX") || {
     log "ERROR: cannot create blocklist temporary file -abort"
     exit 1
 }
 while IFS= read -r ip || [[ -n "$ip" ]]; do
     [ -z "$ip" ] && continue
     if is_local_ipv4 "$ip"; then
-        log "INFO: $ip removed (LAN/WAN range)"
-        ipset del suridata "$ip" 2>/dev/null || true
-        (( purged++ )) || true
+        local_ips+=("$ip")
         continue
     fi
-    echo "$ip" >> "$clean_file"
+    if ! echo "$ip" >> "$clean_file"; then
+        rm -f "$clean_file"
+        log "ERROR: cannot write blocklist temporary file -abort"
+        exit 1
+    fi
 done < "$out_file"
-if (( purged > 0 )); then
-    chmod 600 "$clean_file"
-    mv "$clean_file" "$out_file"
-    log "INFO: $purged local IP(s) purged"
+if (( ${#local_ips[@]} > 0 )); then
+    if ! { chmod 600 "$clean_file" && mv -fT -- "$clean_file" "$out_file"; }; then
+        rm -f "$clean_file"
+        log "ERROR: cannot replace $(basename "$out_file") -abort"
+        exit 1
+    fi
+    for ip in "${local_ips[@]}"; do
+        ipset del suridata "$ip" 2>/dev/null || true
+        log "INFO: $ip removed (LAN/WAN range)"
+    done
+    log "INFO: ${#local_ips[@]} local IP(s) purged"
 else
     rm -f "$clean_file"
 fi
@@ -537,14 +546,12 @@ fi
 if (( added > 0 )); then
     log "INFO: $added new IP(s) added"
     # Comments stay on top in their order; only the addresses are sorted
-    sorted_file=$(mktemp) || {
+    sorted_file=$(mktemp "${out_file}.XXXXXX") || {
         log "ERROR: cannot create blocklist temporary file -abort"
         exit 1
     }
-    if { grep '^#' "$out_file"; grep -v '^#' "$out_file" | sort -t . -k1,1n -k2,2n -k3,3n -k4,4n; } > "$sorted_file"; then
-        chmod 600 "$sorted_file"
-        mv -f "$sorted_file" "$out_file"
-    else
+    if ! { { grep '^#' "$out_file"; grep -v '^#' "$out_file" | sort -t . -k1,1n -k2,2n -k3,3n -k4,4n; } > "$sorted_file" \
+        && chmod 600 "$sorted_file" && mv -fT -- "$sorted_file" "$out_file"; }; then
         rm -f "$sorted_file"
         log "WARNING: cannot sort $(basename "$out_file") -alert"
     fi

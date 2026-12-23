@@ -162,18 +162,30 @@ mount_drive() {
 
     [ -z "$disk_id" ] || [ "$disk_id" == "exit" ] && return
 
-    device_path=$(blkid -L "$disk_id" 2>/dev/null || blkid -U "$disk_id" 2>/dev/null)
+    device_path=$(blkid -t LABEL="$disk_id" -o device 2>/dev/null || blkid -t UUID="$disk_id" -o device 2>/dev/null)
+
+    if [[ "$device_path" == *$'\n'* ]]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: several disks match; enter a unique UUID -abort" >&2
+        return 1
+    fi
 
     if [ -n "$device_path" ]; then
         disk_label=$(lsblk -no LABEL "$device_path" | tr -d ' /')
         [ -z "$disk_label" ] && disk_label=$(basename "$device_path")
 
-        mount_point="/media/$local_user/$disk_label"
-
-        if mountpoint -q "$mount_point" 2>/dev/null; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: device already mounted: $mount_point -skip"
+        mounted_at=$(findmnt --kernel -nl --first-only -o TARGET --source "$device_path")
+        if [ -n "$mounted_at" ]; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: device already mounted: $mounted_at -skip"
             return
         fi
+
+        # Add a number to the folder if it is mounted or holds files
+        mount_point="/media/$local_user/$disk_label"
+        folder_number=0
+        while mountpoint -q "$mount_point" || [ -n "$(ls -A "$mount_point" 2>/dev/null)" ]; do
+            folder_number=$((folder_number + 1))
+            mount_point="/media/$local_user/${disk_label}_$folder_number"
+        done
 
         # Only a folder created by this run may be removed on failure.
         local created_dir=0
@@ -201,7 +213,7 @@ mount_drive() {
 }
 
 umount_drive() {
-    mount_points=$(lsblk -nr -o MOUNTPOINT | grep -E "^/mnt|^/media")
+    mount_points=$(lsblk -nl -o MOUNTPOINT | grep -E "^/mnt|^/media")
 
     if [ -z "$mount_points" ]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: no disks mounted in /mnt or /media -skip"

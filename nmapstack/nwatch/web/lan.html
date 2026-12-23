@@ -408,7 +408,7 @@ function escapeHtml(str) {
 
 // Daemons store timestamps in UTC ("...Z"); convert to the browser's local
 // time before display, otherwise the Date column reads hours off from the
-// header clock (same fix as logview's date_default_timezone_set()).
+// header clock.
 function formatDate(iso) {
     if (!iso) return '-';
     const d = new Date(iso);

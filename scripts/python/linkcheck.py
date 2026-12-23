@@ -9,6 +9,8 @@ Recursively crawls a public website and detects broken links.
 Classifies every error by type: HTTP errors (4xx/5xx),
 broken redirects, timeouts, SSL failures, DNS failures,
 and connection errors.
+Only links to pages on the same domain are checked. External links
+and files such as images, PDF, CSS or JS are skipped.
 
 Usage: python linkcheck.py [URL]
 Replace: BASE_URL
@@ -217,6 +219,9 @@ def scan():
             by_type[error_key].append((current_url, status))
             print(f"        ❌ {label}")
         else:
+            # The start page may redirect: its final domain is the one to crawl
+            if count == 1:
+                domain = urlparse(resp.url).netloc
             new_links = collect_links(resp, domain)
             for link in new_links:
                 if link not in visited and link not in pending_set:

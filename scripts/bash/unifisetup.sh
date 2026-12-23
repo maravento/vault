@@ -366,6 +366,10 @@ get_latest_osserver() {
 # Populates: installed_network_version ("" if not installed)
 get_installed_network() {
     installed_network_version="$(dpkg-query -W -f='${Version}' unifi 2>/dev/null | cut -d'-' -f1 || true)"
+    # a removed package with only its settings left counts as not installed
+    if [ "$(dpkg-query -W -f='${db:Status-Status}' unifi 2>/dev/null)" = config-files ]; then
+        installed_network_version=""
+    fi
 }
 
 # Populates: installed_osserver_version ("" if not installed)
@@ -625,8 +629,9 @@ backup_network_config() {
         sort -nr | head -n1 | cut -d' ' -f2-)"
 
     if [ -z "${latest_unf}" ]; then
-        warn "UniFi Network: no .unf autobackup found -alert"
-        return 0
+        err "[1/2] UniFi Network: no .unf autobackup found"
+        err "[2/2] uninstall stopped, nothing removed -abort"
+        return 1
     fi
 
     local dest tmp_dir
@@ -651,7 +656,8 @@ backup_network_config() {
 }
 
 action_uninstall_network() {
-    get_installed_network
+    # version of the package, installed or with only its settings left
+    installed_network_version="$(dpkg-query -W -f='${Version}' unifi 2>/dev/null | cut -d'-' -f1 || true)"
     if [ -z "${installed_network_version}" ]; then
         info "UniFi Network not installed, nothing to remove"
         return 0
@@ -701,7 +707,6 @@ action_uninstall_network() {
     esac
 
     rm -rf /usr/lib/unifi /var/log/unifi
-    apt-get autoremove -y -qq >>"$log_file" 2>&1 || true
 
     if [ "${mongo_failed}" = "yes" ]; then
         err "UniFi Network removed; MongoDB packages remain -abort"

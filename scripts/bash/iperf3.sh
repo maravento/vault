@@ -35,7 +35,7 @@ fi
 command -v awk >/dev/null 2>&1 || { echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: awk not found -abort" >&2; exit 1; }
 
 # dependencies
-for dep in iperf3 iputils-ping iproute2 coreutils sed; do
+for dep in iperf3 iputils-ping iproute2 coreutils sed curl; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: dependency '$dep' is not installed -abort" >&2
         exit 1
@@ -139,18 +139,27 @@ sanitize_label() {
     echo "$raw" | tr -cs '[:alnum:]_.-' '_' | sed 's/^_//;s/_$//'
 }
 
+# PORT CHECK
+# Opens a TCP connection to the port through the given interface
+port_open() {
+    local ip="$1" port="$2" iface="$3" connect_time
+    connect_time=$(curl -s --interface "if!$iface" --noproxy '*' --max-time 2 \
+        -o /dev/null -w '%{time_connect}' "telnet://$ip:$port" < /dev/null)
+    [[ "$connect_time" =~ [1-9] ]]
+}
+
 # DETECT IPERF
 # Finds whether the target answers on the iperf3 or the iperf port
 detect_iperf() {
-    local ip="$1"
+    local ip="$1" iface="$2"
 
-    if timeout 2 bash -c "echo > /dev/tcp/$ip/5201" 2>/dev/null; then
+    if port_open "$ip" 5201 "$iface"; then
         IPERF_CMD="iperf3"
         IPERF_PORT=5201
         return 0
     fi
 
-    if timeout 2 bash -c "echo > /dev/tcp/$ip/5001" 2>/dev/null; then
+    if port_open "$ip" 5001 "$iface"; then
         warn "[1/2] iperf v2 detected on $ip:5001"
         warn "[2/2] start iperf3 -s on $ip:5201 -alert"
         return 1
@@ -164,25 +173,23 @@ detect_iperf() {
 # Pings the target and appends the result to the log
 run_ping() {
     local ip="$1"
-    local log="$2"
+    local iface="$2"
+    local log="$3"
     echo "" >> "$log"
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: latency test (ping ${PING_COUNT})" >> "$log"
-    ping -c "$PING_COUNT" -i 0.5 "$ip" 2>&1 | tee -a "$log"
+    ping -I "$iface" -c "$PING_COUNT" -i 0.5 "$ip" 2>&1 | tee -a "$log"
 }
 
 # TCP UPLOAD
-# Measures upload throughput, retrying without --bind-dev on failure
+# Measures upload throughput through the selected interface
 run_iperf3_tcp() {
     local ip="$1"
     local iface="$2"
     local log="$3"
     echo "" >> "$log"
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: iperf TCP test (${PARALLEL} streams)" >> "$log"
-    if ! $IPERF_CMD -c "$ip" -p "$IPERF_PORT" -t "$DURATION" -P "$PARALLEL" \
-            --bind-dev "$iface" 2>&1 | tee -a "$log"; then
-        $IPERF_CMD -c "$ip" -p "$IPERF_PORT" -t "$DURATION" -P "$PARALLEL" \
-            2>&1 | tee -a "$log"
-    fi
+    $IPERF_CMD -c "$ip" -p "$IPERF_PORT" -t "$DURATION" -P "$PARALLEL" \
+        --bind-dev "$iface" 2>&1 | tee -a "$log"
 }
 
 # UDP TEST
@@ -193,11 +200,8 @@ run_iperf3_udp() {
     local log="$3"
     echo "" >> "$log"
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: iperf UDP test" >> "$log"
-    if ! iperf3 -c "$ip" -p "$IPERF_PORT" -u -b 1G -t "$DURATION" \
-            --bind-dev "$iface" 2>&1 | tee -a "$log"; then
-        iperf3 -c "$ip" -p "$IPERF_PORT" -u -b 1G -t "$DURATION" \
-            2>&1 | tee -a "$log"
-    fi
+    iperf3 -c "$ip" -p "$IPERF_PORT" -u -b 1G -t "$DURATION" \
+        --bind-dev "$iface" 2>&1 | tee -a "$log"
 }
 
 # TCP DOWNLOAD
@@ -208,19 +212,18 @@ run_iperf3_reverse() {
     local log="$3"
     echo "" >> "$log"
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: iperf TCP reverse test" >> "$log"
-    if ! $IPERF_CMD -c "$ip" -p "$IPERF_PORT" -t "$DURATION" -P "$PARALLEL" \
-            -R --bind-dev "$iface" 2>&1 | tee -a "$log"; then
-        $IPERF_CMD -c "$ip" -p "$IPERF_PORT" -t "$DURATION" -P "$PARALLEL" \
-            -R 2>&1 | tee -a "$log"
-    fi
+    $IPERF_CMD -c "$ip" -p "$IPERF_PORT" -t "$DURATION" -P "$PARALLEL" \
+        -R --bind-dev "$iface" 2>&1 | tee -a "$log"
 }
 
 # RUN TESTS
-# Runs latency, upload, download and UDP against one target
+# Runs latency, upload, download and UDP against one target; returns 1 if
+# any of them fails
 run_tests() {
     local ip="$1"
     local iface="$2"
     local label="$3"
+    local failed=0
     local log="$LOG_DIR/${label}_$(date +%Y%m%d_%H%M%S).log"
 
     hdr "Test: $label | Interface: $iface | Server: $ip"
@@ -232,13 +235,14 @@ run_tests() {
         echo "Parallel Streams: $PARALLEL"
     } | tee "$log"
 
-    run_ping "$ip" "$log"
-    run_iperf3_tcp "$ip" "$iface" "$log"
-    run_iperf3_reverse "$ip" "$iface" "$log"
-    run_iperf3_udp "$ip" "$iface" "$log"
+    run_ping "$ip" "$iface" "$log" || failed=1
+    run_iperf3_tcp "$ip" "$iface" "$log" || failed=1
+    run_iperf3_reverse "$ip" "$iface" "$log" || failed=1
+    run_iperf3_udp "$ip" "$iface" "$log" || failed=1
 
     echo ""
     ok "Log saved to: $log"
+    return "$failed"
 }
 
 # ------------------------------------------------------------------------------
@@ -304,32 +308,36 @@ main() {
         fi
     fi
 
+    local failed=0
     for ip in "${TARGET_IPS[@]}"; do
         local label
         label="$(sanitize_label "$ip")"
 
         echo ""
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: checking connectivity to $ip..."
-        if ! ping -c 2 -W 2 "$ip" &>/dev/null; then
-            warn "no ping reply from $ip -alert"
+        if ! ping -I "$IFACE" -c 2 -W 2 "$ip" &>/dev/null; then
+            warn "no ping: $ip via $IFACE -alert"
+            failed=1
             continue
         fi
         ok "Host $ip reachable"
 
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Checking iperf on $ip..."
 
-        if ! detect_iperf "$ip"; then
+        if ! detect_iperf "$ip" "$IFACE"; then
+            failed=1
             continue
         fi
 
         ok "Using $IPERF_CMD on port $IPERF_PORT"
 
-        run_tests "$ip" "$IFACE" "$label"
+        run_tests "$ip" "$IFACE" "$label" || failed=1
     done
 
-    hdr "All tests completed"
+    hdr "Tests finished"
     info "Logs saved to: $LOG_DIR/"
     ls -lh "$LOG_DIR/"
+    [ "$failed" -eq 0 ] || die "one or more tests failed"
 }
 
 # ------------------------------------------------------------------------------

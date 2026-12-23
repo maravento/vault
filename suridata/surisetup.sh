@@ -58,11 +58,6 @@ check_requirements() {
             confirm_install_replacements
             failure_message="cannot check conflicting packages"
             check_conflicts "IDS" snort
-            local network_command
-            for network_command in ip awk; do
-            command -v "$network_command" >/dev/null 2>&1 \
-                || abort "network command '$network_command' missing -abort"
-            done
             check_install_sources
             ask_settings
             ;;
@@ -70,11 +65,7 @@ check_requirements() {
             [ -f "$suridata_env" ] || abort "suridata is not installed -abort"
             local INTERFACESv4="" WAN_IFACE=""
             load_suridata_env "$suridata_env" 'INTERFACESv4|WAN_IFACE'
-            local network_key
-            for network_key in INTERFACESv4; do
-                [ -n "${!network_key:-}" ] \
-                    || abort "$network_key not set -abort"
-            done
+            [ -n "$INTERFACESv4" ] || abort "INTERFACESv4 not set -abort"
             choose_lan_interface "$INTERFACESv4" "$WAN_IFACE"
             ;;
     esac
@@ -452,12 +443,12 @@ update_wait_jobs() {
 update_apply() {
     update_preflight
     update_copying=1
-    local i source target mode owner
-    for ((i=0; i<${#update_files[@]}; i+=4)); do
-        source="${update_files[i]}"
-        target="${update_files[i+1]}"
-        mode="${update_files[i+2]}"
-        owner="${update_files[i+3]}"
+    local file_index source target mode owner
+    for ((file_index=0; file_index<${#update_files[@]}; file_index+=4)); do
+        source="${update_files[file_index]}"
+        target="${update_files[file_index+1]}"
+        mode="${update_files[file_index+2]}"
+        owner="${update_files[file_index+3]}"
         if [[ "$mode" == d* ]]; then
             install -d -m "${mode#d}" -o "${owner%:*}" -g "${owner#*:}" -- "$target" \
                 || update_error "cannot prepare directory: $(basename "$target")"
@@ -582,7 +573,7 @@ acl_prepare() {
     done
 }
 
-# Repairs mode and owner of an existing ACL object, per Autorreparación
+# Repairs mode and owner of an existing ACL object
 acl_fix_perms() {
     local acl_path="$1" want_mode="$2" cur_mode cur_owner
     cur_mode=$(stat -c '%a' -- "$acl_path" 2>/dev/null) || {
@@ -660,7 +651,7 @@ check_conflicts() {
 }
 
 # RETRY_CMD
-# Run a command twice before giving up, for transient apt failures
+# Try a command up to three times, for transient apt failures
 retry_cmd() {
     [ "$#" -ge 2 ] || return 2
     local retry_label="$1" retry_attempt retry_status
@@ -866,8 +857,8 @@ check_wan_ipv4() {
 # ANSWERS
 # Unattended mode -- a caller (e.g. gpsetup.sh) sets SURIDATA_WAN_IFACE and
 # SURIDATA_LAN_IFACE. SURIDATA_SERVER_IP selects an existing LAN address.
-# SURIDATA_SERV_SUBNET is
-# checked against the network derived from the LAN interface.
+# SURIDATA_SERV_SUBNET is checked against the network
+# derived from the LAN interface.
 ask_settings() {
     local failure_message="cannot collect the installer answers"
     local -a ifaces=()
@@ -1038,6 +1029,11 @@ configure_suricata() {
     [ -f "$suricata_yaml" ] || abort "$suricata_yaml not found -abort"
 
     sed -i "s/interface: eth[0-9]/interface: $lan_iface/g" "$suricata_yaml"
+    # set the LAN interface in the af-packet section if it is missing
+    if ! sed -n '/^af-packet:/,/^[a-z]/p' "$suricata_yaml" \
+        | awk -v lan="$lan_iface" '$1 == "-" && $2 == "interface:" && $3 == lan {found=1} END {exit !found}'; then
+        sed -i "/^af-packet:/,/^ *- interface:/{/interface: default/!s/^\( *- interface:\).*/\1 $lan_iface/}" "$suricata_yaml"
+    fi
     if grep -q "community-id: false" "$suricata_yaml"; then
         sed -i 's/community-id: false/community-id: true/' "$suricata_yaml"
         info "community-id enabled"

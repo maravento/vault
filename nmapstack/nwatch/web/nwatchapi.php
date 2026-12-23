@@ -186,9 +186,7 @@ function read_scan_marker() {
 // Atomic write: build the new content in a temp file in the same
 // directory, then rename() into place. rename() is atomic on POSIX
 // same-filesystem moves, so a concurrent reader (this file or the bash
-// daemon) never observes a truncated/partial file — unlike the previous
-// ftruncate+fwrite-in-place approach, this doesn't depend on the reader
-// also taking a lock.
+// daemon) never observes a truncated/partial file.
 function write_ports_mode($mode, $target) {
     $dir = dirname(PORTS_MODE_FILE);
     $tmp = tempnam($dir, 'pmode-');
