@@ -164,7 +164,7 @@ retry_cmd() {
 
 # dependencies
 net_checked=0
-for dep in wget gnupg lsb-release psmisc procps findutils systemd sudo util-linux iproute2 libc-bin coreutils grep; do
+for dep in wget gnupg lsb-release psmisc procps findutils systemd sudo util-linux passwd iproute2 libc-bin coreutils grep; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         if [ "$net_checked" -eq 0 ]; then
             if ! command -v ip >/dev/null 2>&1; then
@@ -239,7 +239,7 @@ vboxinstall() {
     systemctl restart vboxdrv
     # install Extension Pack
     export VBOX_VER=$(VBoxManage --version | awk 'END {print $1}' | cut -d 'r' -f 1)
-    if ! retry_cmd "download VirtualBox extension" wget --tries=1 --timeout=30 -c "https://download.virtualbox.org/virtualbox/$VBOX_VER/Oracle_VirtualBox_Extension_Pack-$VBOX_VER.vbox-extpack"; then
+    if ! retry_cmd "download VirtualBox extension" wget --tries=1 --timeout=30 -O "Oracle_VirtualBox_Extension_Pack-$VBOX_VER.vbox-extpack" "https://download.virtualbox.org/virtualbox/$VBOX_VER/Oracle_VirtualBox_Extension_Pack-$VBOX_VER.vbox-extpack"; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot download Extension Pack -abort" >&2
         return 1
     fi

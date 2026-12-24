@@ -178,7 +178,14 @@ check_service() {
 check_unifi() {
     local service="$1" login_path=/api/login login_payload http_code
     local UNIFI_CONTROLLER_URL="" UNIFI_USERNAME="" UNIFI_PASSWORD="" UNIFI_CERT_PIN="" STARTUP_GRACE_SECONDS=""
-    local tls_opts=(-k)
+    local tls_opts=(-k) dep_cmd
+
+    for dep_cmd in curl jq; do
+        if ! command -v "$dep_cmd" >/dev/null 2>&1; then
+            log "WARNING: $dep_cmd is missing, UniFi unchecked -alert"
+            return
+        fi
+    done
 
     if ! source /etc/uhm/tools/uhmenv.sh 2>/dev/null; then
         log "WARNING: cannot load uhmenv.sh, UniFi unchecked -alert"

@@ -29,10 +29,10 @@ FILE: acl/README.md
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      The lists are plain text. They are loaded with <code>ipset</code> and applied with <code>iptables</code>.
+      The lists are plain text. <code>bogons.txt</code> and <code>blockports.txt</code> are loaded with <code>ipset</code> and applied with <code>iptables</code>. <code>dns.txt</code> is read by the scripts that use it.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      Las listas son texto plano. Se cargan con <code>ipset</code> y se aplican con <code>iptables</code>.
+      Las listas son texto plano. <code>bogons.txt</code> y <code>blockports.txt</code> se cargan con <code>ipset</code> y se aplican con <code>iptables</code>. <code>dns.txt</code> la leen los scripts que la usan.
     </td>
   </tr>
 </table>
@@ -46,6 +46,7 @@ FILE: acl/README.md
 ```bash
 wget -qO bogons.txt https://raw.githubusercontent.com/maravento/vault/master/acl/bogons.txt
 wget -qO blockports.txt https://raw.githubusercontent.com/maravento/vault/master/acl/blockports.txt
+wget -qO dns.txt https://raw.githubusercontent.com/maravento/vault/master/acl/dns.txt
 ```
 
 ## HOW IT WORKS
@@ -58,6 +59,7 @@ wget -qO blockports.txt https://raw.githubusercontent.com/maravento/vault/master
 | --- | --- | --- |
 | [bogons.txt](https://raw.githubusercontent.com/maravento/vault/master/acl/bogons.txt) | Reserved and unroutable IPv4 ranges, one per line. A line starting with `#` is ignored: a heading or a disabled range. | Rangos IPv4 reservados y no enrutables, uno por línea. Una línea que empieza por `#` se ignora: es un título o un rango desactivado. |
 | [blockports.txt](https://raw.githubusercontent.com/maravento/vault/master/acl/blockports.txt) | Ports to block, one per line. | Puertos que se bloquean, uno por línea. |
+| [dns.txt](https://raw.githubusercontent.com/maravento/vault/master/acl/dns.txt) | Public DNS servers, one IPv4 per line. Projects use it so these servers are not blocked. A line starting with `#` is ignored. | Servidores DNS públicos, una IPv4 por línea. Los proyectos la usan para no bloquear estos servidores. Una línea que empieza por `#` se ignora. |
 
 > Each project decides how to apply these lists. Check the README of the project that downloads them.
 >

@@ -92,17 +92,17 @@ echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: massunzip start..."
 # Try the configured passwords against each supported archive
 found_files=0
 exit_status=0
-for f in *.gz *.rar *.zip *.zip.001 *.7z *.7z.001; do
+for archive_file in *.gz *.rar *.zip *.zip.001 *.7z *.7z.001; do
     found_files=1
-    [[ ("$f" =~ \.part[[:digit:]]+\.rar$) && ! ("$f" =~ \.part0*1\.rar$) ]] && continue
+    [[ ("$archive_file" =~ \.part[[:digit:]]+\.rar$) && ! ("$archive_file" =~ \.part0*1\.rar$) ]] && continue
 
     matched=0
-    for p in "${passw[@]}"; do
-        if 7z t -p"$p" "./$f" &>/dev/null; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: password match '$f'"
-            if ! 7z x -y -p"$p" "./$f" -aou &>/dev/null; then
+    for archive_password in "${passw[@]}"; do
+        if 7z t -p"$archive_password" "./$archive_file" &>/dev/null; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: password match '$archive_file'"
+            if ! 7z x -y -p"$archive_password" "./$archive_file" -aou &>/dev/null; then
                 exit_status=1
-                echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: extraction failed: $f -alert"
+                echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: extraction failed: $archive_file -alert"
             fi
             matched=1
             break
@@ -111,7 +111,7 @@ for f in *.gz *.rar *.zip *.zip.001 *.7z *.7z.001; do
 
     if [ "$matched" -eq 0 ]; then
         exit_status=1
-        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: no password matched for: $f -alert"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: no password matched for: $archive_file -alert"
     fi
 done
 

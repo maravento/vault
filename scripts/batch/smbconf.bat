@@ -77,8 +77,12 @@ echo Reboot to apply changes
 goto end
 
 :2
-REM SMB signing restored
-call :set_signing 0
+REM Without these values Windows applies its own default
+call :delete_value LanmanWorkstation RequireSecuritySignature
+if errorlevel 1 goto smbfail
+call :delete_value LanmanServer RequireSecuritySignature
+if errorlevel 1 goto smbfail
+call :delete_value LanmanServer EnableSecuritySignature
 if errorlevel 1 goto smbfail
 echo SMB signing restored
 echo Reboot to apply changes
@@ -92,6 +96,13 @@ if errorlevel 1 exit /b 1
 reg add "HKLM\System\CurrentControlSet\services\LanmanServer\Parameters" /v "EnableSecuritySignature" /t REG_DWORD /d %1 /f >nul 2>&1
 if errorlevel 1 exit /b 1
 exit /b 0
+
+:delete_value
+REM Fails only if the value still exists; one already absent is fine
+reg delete "HKLM\System\CurrentControlSet\services\%1\Parameters" /v "%2" /f >nul 2>&1
+reg query "HKLM\System\CurrentControlSet\services\%1\Parameters" /v "%2" >nul 2>&1
+if errorlevel 1 exit /b 0
+exit /b 1
 
 :3
 REM disables mandatory SMB signing and enables insecure guest access in the Windows SMB client

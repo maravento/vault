@@ -207,17 +207,17 @@ echo "1) Install Joomla & dependencies"
 echo "2) Delete Joomla"
 echo "3) Delete MySQL/Apache2/PHP/mkcert"
 echo "4) Exit"
-read -r -p "Select an option [1-4]: " OPTION
+read -r -p "Select an option [1-4]: " menu_option
 echo ""
 
 # Conflicts first: nothing is installed or changed if MariaDB is present
-if [ "$OPTION" = 1 ] && [ ! -d "/var/www/html/joomla" ]; then
+if [ "$menu_option" = 1 ] && [ ! -d "/var/www/html/joomla" ]; then
     check_conflicts database mariadb-server mariadb-server-core mariadb-client mariadb-client-core
 fi
 
 # dependencies
 net_checked=0
-for dep in iproute2 libc-bin coreutils grep sed unzip curl; do
+for dep in iproute2 libc-bin coreutils diffutils util-linux grep sed unzip curl; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         if [ "$net_checked" -eq 0 ]; then
             if ! command -v ip >/dev/null 2>&1; then
@@ -280,14 +280,14 @@ install_joomla() {
         esac
     fi
 
-    ROOTPASS=$(read_password "MySQL root password (if it already has one, the current one): ") || exit 1
-    DBPASS=$(read_password "joomla_user password (if it already exists, the current one): ") || exit 1
+    root_password=$(read_password "MySQL root password (if it already has one, the current one): ") || exit 1
+    db_password=$(read_password "joomla_user password (if it already exists, the current one): ") || exit 1
 
     # Escape backslashes and single quotes for safe embedding in SQL string literals
-    SQL_ROOTPASS="${ROOTPASS//\\/\\\\}"
-    SQL_ROOTPASS="${SQL_ROOTPASS//\'/\'\'}"
-    SQL_DBPASS="${DBPASS//\\/\\\\}"
-    SQL_DBPASS="${SQL_DBPASS//\'/\'\'}"
+    sqlroot_password="${root_password//\\/\\\\}"
+    sqlroot_password="${sqlroot_password//\'/\'\'}"
+    sqldb_password="${db_password//\\/\\\\}"
+    sqldb_password="${sqldb_password//\'/\'\'}"
 
     retry_cmd "update package lists" apt update || {
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot update package lists -abort" >&2
@@ -311,29 +311,29 @@ install_joomla() {
     }
 
     # First line of php -v: "PHP 8.3.6 (cli) ..."; keep major.minor
-    PHP_VER=$(php -v)
-    PHP_VER="${PHP_VER%%$'\n'*}"
-    PHP_VER="${PHP_VER#PHP }"
-    PHP_VER="${PHP_VER%%-*}"
-    PHP_VER=$(cut -d. -f1-2 <<< "${PHP_VER%% *}")
-    PHP_INI="/etc/php/${PHP_VER}/apache2/php.ini"
+    php_version=$(php -v)
+    php_version="${php_version%%$'\n'*}"
+    php_version="${php_version#PHP }"
+    php_version="${php_version%%-*}"
+    php_version=$(cut -d. -f1-2 <<< "${php_version%% *}")
+    php_ini="/etc/php/${php_version}/apache2/php.ini"
 
-    if [ -f "$PHP_INI" ]; then
-        if ! { [ -f "${PHP_INI}.bak" ] || cp -p "$PHP_INI" "${PHP_INI}.bak"; }; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot back up $PHP_INI -abort" >&2
+    if [ -f "$php_ini" ]; then
+        if ! { [ -f "${php_ini}.bak" ] || cp -p "$php_ini" "${php_ini}.bak"; }; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot back up $php_ini -abort" >&2
             exit 1
         fi
         { sed -i -e 's/^memory_limit = .*/memory_limit = 512M/' \
             -e 's/^max_execution_time = .*/max_execution_time = 300/' \
             -e 's/^output_buffering = .*/output_buffering = off/' \
-            -e 's~^;date.timezone =.*~date.timezone = America/Bogota~' "$PHP_INI" \
-            && install_php_hardening "$PHP_INI"; } || {
-            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot edit $PHP_INI -abort" >&2
+            -e 's~^;date.timezone =.*~date.timezone = America/Bogota~' "$php_ini" \
+            && install_php_hardening "$php_ini"; } || {
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot edit $php_ini -abort" >&2
             exit 1
         }
-        echo "php.ini updated in: $PHP_INI"
+        echo "php.ini updated in: $php_ini"
     else
-        echo "$PHP_INI Not found"
+        echo "$php_ini Not found"
     fi
 
     retry_cmd "install packages" apt install mysql-server --no-remove -y || {
@@ -344,7 +344,7 @@ install_joomla() {
     retry_cmd "install packages" apt install -f
 
     secure_sql=$(cat <<EOF
-ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY '${SQL_ROOTPASS}';
+ALTER USER 'root'@'localhost' IDENTIFIED WITH caching_sha2_password BY '${sqlroot_password}';
 DELETE FROM mysql.user WHERE User='';
 DROP DATABASE IF EXISTS test;
 DELETE FROM mysql.db WHERE Db='test' OR Db='test\\_%';
@@ -353,24 +353,24 @@ EOF
 )
     # A reinstall keeps MySQL: root then only accepts its current password
     if ! mysql -u root <<<"$secure_sql" 2>/dev/null &&
-        ! mysql -u root -p"${ROOTPASS}" <<<"$secure_sql" 2>/dev/null; then
+        ! mysql -u root -p"${root_password}" <<<"$secure_sql" 2>/dev/null; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] cannot log in to MySQL as root" >&2
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [2/2] use its current root password -abort" >&2
         exit 1
     fi
 
-    DB_EXISTS=$(mysql -u root -p"${ROOTPASS}" -sse "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME='joomla_db'" 2>/dev/null) || {
+    db_exists=$(mysql -u root -p"${root_password}" -sse "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME='joomla_db'" 2>/dev/null) || {
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot query MySQL -abort" >&2
         exit 1
     }
-    USER_EXISTS=$(mysql -u root -p"${ROOTPASS}" -sse "SELECT COUNT(*) FROM mysql.user WHERE user = 'joomla_user' AND host = 'localhost'" 2>/dev/null) || {
+    user_exists=$(mysql -u root -p"${root_password}" -sse "SELECT COUNT(*) FROM mysql.user WHERE user = 'joomla_user' AND host = 'localhost'" 2>/dev/null) || {
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot query MySQL -abort" >&2
         exit 1
     }
 
-    if [ -z "$DB_EXISTS" ]; then
+    if [ -z "$db_exists" ]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Creating joomla_db database..."
-        mysql -u root -p"${ROOTPASS}" <<EOF || {
+        mysql -u root -p"${root_password}" <<EOF || {
 CREATE DATABASE joomla_db CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
 EOF
             echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot create joomla_db -abort" >&2
@@ -380,43 +380,43 @@ EOF
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: joomla_db exists -skip"
     fi
 
-    if [ "${USER_EXISTS:-1}" -eq 0 ]; then
+    if [ "${user_exists:-1}" -eq 0 ]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Creating joomla_user user..."
-        mysql -u root -p"${ROOTPASS}" <<EOF || {
-CREATE USER 'joomla_user'@'localhost' IDENTIFIED BY '${SQL_DBPASS}';
+        mysql -u root -p"${root_password}" <<EOF || {
+CREATE USER 'joomla_user'@'localhost' IDENTIFIED BY '${sqldb_password}';
 GRANT ALL PRIVILEGES ON joomla_db.* TO 'joomla_user'@'localhost';
 FLUSH PRIVILEGES;
 EOF
             echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot create joomla_user -abort" >&2
             exit 1
         }
-    elif DB_ERROR=$(mysql -u joomla_user -p"${DBPASS}" joomla_db -e "SELECT 1" 2>&1 >/dev/null); then
+    elif db_error=$(mysql -u joomla_user -p"${db_password}" joomla_db -e "SELECT 1" 2>&1 >/dev/null); then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: joomla_user exists -skip"
-    elif [[ "$DB_ERROR" == *"ERROR 1045 "* ]]; then
+    elif [[ "$db_error" == *"ERROR 1045 "* ]]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] joomla_user exists with another password" >&2
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [2/2] use its current password -abort" >&2
         exit 1
     else
-        DB_ERROR="${DB_ERROR##*ERROR }"
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: joomla_user cannot open joomla_db: error ${DB_ERROR%%[ :]*} -abort" >&2
+        db_error="${db_error##*ERROR }"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: joomla_user cannot open joomla_db: error ${db_error%%[ :]*} -abort" >&2
         exit 1
     fi
 
-    LATEST_VERSION=$(curl -sf "https://api.github.com/repos/joomla/joomla-cms/releases/latest" | grep -oP '"tag_name": "\K[0-9.]+')
+    latest_version=$(curl -sf "https://api.github.com/repos/joomla/joomla-cms/releases/latest" | grep -oP '"tag_name": "\K[0-9.]+')
 
-    if [ -z "$LATEST_VERSION" ]; then
-        LATEST_VERSION=$(curl -sf "https://downloads.joomla.org/" | grep -oP 'Joomla_\d+\.\d+\.\d+-Stable-Full_Package\.zip' | sort -V | tail -n 1 | grep -oP '\d+\.\d+\.\d+')
-        if [ -z "$LATEST_VERSION" ]; then
+    if [ -z "$latest_version" ]; then
+        latest_version=$(curl -sf "https://downloads.joomla.org/" | grep -oP 'Joomla_\d+\.\d+\.\d+-Stable-Full_Package\.zip' | sort -V | tail -n 1 | grep -oP '\d+\.\d+\.\d+')
+        if [ -z "$latest_version" ]; then
             echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot get latest Joomla version -abort" >&2
             exit 1
         fi
     fi
 
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: latest Joomla version: $LATEST_VERSION"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: latest Joomla version: $latest_version"
 
-    DOWNLOAD_URL="https://update.joomla.org/releases/$LATEST_VERSION/Joomla_$LATEST_VERSION-Stable-Full_Package.zip"
+    download_url="https://update.joomla.org/releases/$latest_version/Joomla_$latest_version-Stable-Full_Package.zip"
 
-    get_file "$DOWNLOAD_URL" joomla.zip || exit 1
+    get_file "$download_url" joomla.zip || exit 1
 
     # Removes the folder created here if the installation does not finish
     trap '' INT TERM
@@ -446,9 +446,9 @@ EOF
 
     if ! command -v mkcert &>/dev/null; then
         retry_cmd "install packages" apt install libnss3-tools -y
-        MKCERT_VER=$(curl -sf "https://api.github.com/repos/FiloSottile/mkcert/releases/latest" | grep -oP '"tag_name": "\K[^"]+')
-        MKCERT_VER="${MKCERT_VER:-v1.4.4}"
-        get_file "https://github.com/FiloSottile/mkcert/releases/download/${MKCERT_VER}/mkcert-${MKCERT_VER}-linux-amd64" mkcert || exit 1
+        mkcert_version=$(curl -sf "https://api.github.com/repos/FiloSottile/mkcert/releases/latest" | grep -oP '"tag_name": "\K[^"]+')
+        mkcert_version="${mkcert_version:-v1.4.4}"
+        get_file "https://github.com/FiloSottile/mkcert/releases/download/${mkcert_version}/mkcert-${mkcert_version}-linux-amd64" mkcert || exit 1
         if ! { chmod +x mkcert \
             && mv mkcert /usr/local/bin/mkcert; }; then
             echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot deploy mkcert -abort" >&2
@@ -457,7 +457,9 @@ EOF
         mkcert -install
     fi
 
-    if ! mkcert localhost; then
+    # Public copy of the CA certificate, without its key, for the local user
+    if ! { mkcert localhost && install -D -m 644 "$(mkcert -CAROOT)/rootCA.pem" \
+        /usr/local/share/mkcert/rootCA.pem; }; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot create the certificate -abort" >&2
         exit 1
     fi
@@ -528,24 +530,25 @@ EOF
     echo "DB name: joomla_db"
     echo "DB user: joomla_user"
     echo "Password: one you chose at beginning of installation"
-    echo "Run mkcert -install for certificates to be trusted automatically"
+    echo "To trust the certificate, run this as your user, without sudo:"
+    echo "CAROOT=/usr/local/share/mkcert mkcert -install"
 }
 
 delete_joomla() {
-    IFS= read -r -sp "Enter the MySQL root password: " ROOTPASS
+    IFS= read -r -sp "Enter the MySQL root password: " root_password
     echo
-    if [[ "$ROOTPASS" != *[![:space:]]* ]]; then
+    if [[ "$root_password" != *[![:space:]]* ]]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: password cannot be empty -abort" >&2
         exit 1
     fi
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Removing Joomla..."
     # Database first: if it cannot be removed, the files stay
     if command -v mysql >/dev/null; then
-        if ! mysql -u root -p"${ROOTPASS}" -e "SELECT 1" >/dev/null 2>&1; then
+        if ! mysql -u root -p"${root_password}" -e "SELECT 1" >/dev/null 2>&1; then
             echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot log in to MySQL as root -abort" >&2
             exit 1
         fi
-        mysql -u root -p"${ROOTPASS}" <<EOF || {
+        mysql -u root -p"${root_password}" <<EOF || {
 DROP DATABASE IF EXISTS joomla_db;
 DROP USER IF EXISTS 'joomla_user'@'localhost';
 FLUSH PRIVILEGES;
@@ -630,6 +633,8 @@ delete_dependencies() {
     nss_package=$(component_packages libnss3-tools)
     if confirm_component "Remove mkcert, its localhost certificate and libnss3-tools?"; then
         rm -f /usr/local/bin/mkcert /etc/ssl/certs/localhost.pem /etc/ssl/private/localhost-key.pem
+        rm -f /usr/local/share/mkcert/rootCA.pem
+        rmdir /usr/local/share/mkcert 2>/dev/null || true
         [ -z "$nss_package" ] || purge_component libnss3-tools "$nss_package"
     else
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: mkcert kept -skip"
@@ -640,9 +645,9 @@ delete_dependencies() {
 # MENU
 # ------------------------------------------------------------------------------
 
-OPTION="${OPTION:-4}"
+menu_option="${menu_option:-4}"
 
-case "$OPTION" in
+case "$menu_option" in
     1) install_joomla ;;
     2) delete_joomla ;;
     3) delete_dependencies ;;

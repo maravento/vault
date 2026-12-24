@@ -158,7 +158,10 @@ esac
 tcpkill -i "$eth" host "$target_ip_validated" &
 tcpkill_pid=$!
 sleep "${sleep_time}"
-kill "$tcpkill_pid" 2>/dev/null
+if ! kill "$tcpkill_pid" 2>/dev/null; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: tcpkill stopped on $eth -abort" >&2
+    exit 1
+fi
 wait "$tcpkill_pid" 2>/dev/null
 
 logger -t ipkill "$(date '+%Y-%m-%d %H:%M:%S') INFO: ipkill done: $target_ip_validated on $eth"

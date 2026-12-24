@@ -49,11 +49,11 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 command -v awk >/dev/null 2>&1 || { echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: awk not found -abort" >&2; exit 1; }
 
 # prevent overlapping runs
-MOUNT_LOCK="/var/lock/$(basename "$0" .sh)-mount.lock"
-SYNC_LOCK="/var/lock/$(basename "$0" .sh)-sync.lock"
+mount_lock="/var/lock/$(basename "$0" .sh)-mount.lock"
+sync_lock="/var/lock/$(basename "$0" .sh)-sync.lock"
 
 lock_mount() {
-    exec 200>"$MOUNT_LOCK"
+    exec 200>"$mount_lock"
     if ! flock -n 200; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: another mount operation is running -abort" >&2
         exit 1
@@ -61,7 +61,7 @@ lock_mount() {
 }
 
 lock_sync() {
-    exec 201>"$SYNC_LOCK"
+    exec 201>"$sync_lock"
     if ! flock -n 201; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: a sync pass is already running -abort" >&2
         exit 1
@@ -69,9 +69,9 @@ lock_sync() {
 }
 
 # LOG FILE for debugging
-SCRIPT_LOG="/var/log/rclonemgr.log"
-{ > "$SCRIPT_LOG"; } 2>/dev/null || true
-exec 1> >(tee -a "$SCRIPT_LOG")
+log_file="/var/log/rclonemgr.log"
+{ > "$log_file"; } 2>/dev/null || true
+exec 1> >(tee -a "$log_file")
 exec 2>&1
 
 # local_user detection
@@ -166,7 +166,7 @@ check_internet() {
 
 # dependencies
 net_checked=0
-for dep in fuse3 curl iproute2 libc-bin bsdutils util-linux procps logrotate coreutils grep; do
+for dep in fuse3 curl iproute2 libc-bin bsdutils util-linux procps logrotate coreutils grep sudo; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         if [ "$net_checked" -eq 0 ]; then
             if ! command -v ip >/dev/null 2>&1; then
@@ -413,7 +413,23 @@ run_mount() {
 # SYNC TRANSFER
 # Copies one direction between a local folder and the mounted cloud
 sync_transfer() {
-    local direction="$1" service_name="$2" src="$3" dst="$4"
+    local direction="$1" service_name="$2" src="$3" dst="$4" dst_contents
+    # A missing source is created only when the destination is readable and empty
+    if ! sudo -u "$local_user" test -d "$src"; then
+        if ! sudo -u "$local_user" mkdir -p -- "$dst" ||
+            ! dst_contents=$(sudo -u "$local_user" ls -A -- "$dst"); then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: cannot prepare $service_name sync folders -alert"
+            return 1
+        fi
+        if [ -n "$dst_contents" ]; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: $service_name $direction source folder missing -alert"
+            return 1
+        fi
+    fi
+    if ! sudo -u "$local_user" mkdir -p -- "$src" "$dst"; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: cannot prepare $service_name sync folders -alert"
+        return 1
+    fi
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Sync $direction $service_name"
     if sudo -u "$local_user" rclone sync "$src" "$dst" --update --modify-window 1h --skip-links --verbose --transfers 30 --checkers 8 --contimeout 60s --timeout 300s --retries 3 --low-level-retries 10 --stats 1s --stats-file-name-length 0 --log-file="$rclone_path/rsync.log"; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Sync $direction $service_name completed"
@@ -442,17 +458,6 @@ sync_run() {
         fi
 
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: $service_name is mounted"
-        local folders_ready=1
-        for subfolder in download upload; do
-            sudo -u "$local_user" mkdir -p -- "$service_path/$subfolder" || folders_ready=0
-            sudo -u "$local_user" mkdir -p -- "$sync_path/$service_name/$subfolder" || folders_ready=0
-        done
-        if (( ! folders_ready )); then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: cannot prepare $service_name sync folders -alert"
-            sync_failed=1
-            continue
-        fi
-
         sync_transfer "Download" "$service_name" "$service_path/download" "$sync_path/$service_name/download" || sync_failed=1
         sync_transfer "Upload" "$service_name" "$sync_path/$service_name/upload" "$service_path/upload" || sync_failed=1
     done
@@ -545,15 +550,15 @@ show_menu() {
 # start
 echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: rclonemgr start..."
 
-MODE="${1:-}"
-ACTION="${2:-}"
+requested_mode="${1:-}"
+requested_action="${2:-}"
 
-case "$MODE" in
+case "$requested_mode" in
 mount)
-    run_mount "$ACTION"
+    run_mount "$requested_action"
     ;;
 sync)
-    run_sync "$ACTION"
+    run_sync "$requested_action"
     ;;
 '')
     show_menu

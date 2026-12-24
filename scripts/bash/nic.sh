@@ -694,7 +694,7 @@ switch_to_networkd() {
         fi
     fi
 
-    declare -a suitable_ifaces
+    declare -a suitable_ifaces=()
     get_networkd_interfaces suitable_ifaces
 
     if [ ${#suitable_ifaces[@]} -eq 0 ]; then

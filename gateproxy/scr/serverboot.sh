@@ -106,10 +106,10 @@ network_ready() {
 log "INFO: Waiting for network interfaces..."
 
 net_ready=0
-for i in $(seq 1 10); do
+for network_attempt in $(seq 1 10); do
     if network_ready; then
         net_ready=1
-        log "INFO: network check $i/10: $iface_count interfaces up; $required required"
+        log "INFO: network check $network_attempt/10: $iface_count interfaces up; $required required"
         while IFS= read -r iface; do
             [[ -n "$iface" ]] && log "INFO: interface $iface is up"
         done <<< "$iface_list"

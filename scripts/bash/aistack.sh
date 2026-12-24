@@ -176,7 +176,7 @@ check_internet() {
 
 # dependencies (network checks, before the menu)
 net_checked=0
-for dep in iproute2 libc-bin sudo coreutils grep sed curl less jq file ca-certificates gnupg lsb-release; do
+for dep in iproute2 libc-bin sudo coreutils findutils util-linux passwd grep sed curl less jq file ca-certificates gnupg lsb-release; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         if [ "$net_checked" -eq 0 ]; then
             if ! command -v ip >/dev/null 2>&1; then
@@ -251,21 +251,21 @@ UH_UINT='^(0|[1-9][0-9]*)$'
 
 # CONFIGURATION
 # Declare the application paths, ports and component flags
-AI_BASE_DIR="/home/$local_user/aiworker"
-OPEN_WEBUI_PORT=3000
-OLLAMA_PORT=11434
-PORTAINER_PORT=9000
+aibase_dir="/home/$local_user/aiworker"
+openwebui_port=3000
+ollama_port=11434
+portainer_port=9000
 
 # Ensure the base directory exists and belongs to the local user from the start
-sudo -u "$local_user" bash -c "mkdir -p \"$AI_BASE_DIR\""
+sudo -u "$local_user" bash -c "mkdir -p \"$aibase_dir\""
 
-HAS_GPU=false
-HAS_NVIDIA_DOCKER=false
+has_gpu=false
+hasnvidia_docker=false
 
 # GPU Detection
 detect_gpu() {
-    HAS_GPU=false
-    HAS_NVIDIA_DOCKER=false
+    has_gpu=false
+    hasnvidia_docker=false
     local gpu_names docker_runtimes
 
     if ! command -v nvidia-smi &>/dev/null; then
@@ -279,7 +279,7 @@ detect_gpu() {
         info "No NVIDIA GPU reported; using CPU"
         return 0
     fi
-    HAS_GPU=true
+    has_gpu=true
     info "NVIDIA GPU: ${gpu_names%%$'\n'*}"
 
     if ! command -v docker &>/dev/null; then
@@ -289,7 +289,7 @@ detect_gpu() {
         abort "cannot query Docker runtimes -abort"
     fi
     if grep -Fxq nvidia <<< "$docker_runtimes"; then
-        HAS_NVIDIA_DOCKER=true
+        hasnvidia_docker=true
     fi
     return 0
 }
@@ -313,18 +313,18 @@ port_used_outside_docker() {
 
 # Detect applications installed outside Docker
 detect_native_components() {
-    NATIVE_OLLAMA=false
-    NATIVE_OPENWEBUI=false
-    NATIVE_PORTAINER=false
-    WEBUI_PORT_USED=false
-    NATIVE_FAILED=()
+    native_ollama=false
+    native_openwebui=false
+    native_portainer=false
+    webuiport_used=false
+    native_failed=()
 
     # ss exits 0 on some failures, so any diagnostic also means the check failed
     local tcp_listeners="" ss_err
     ss_err=$(mktemp 2>/dev/null) || ss_err=""
     if [ -z "$ss_err" ] || ! tcp_listeners=$(ss -lnt 2>"$ss_err") \
         || grep -q '[^[:space:]]' "$ss_err"; then
-        warn "cannot check ports ${OPEN_WEBUI_PORT} and ${PORTAINER_PORT} -alert"
+        warn "cannot check ports ${openwebui_port} and ${portainer_port} -alert"
         tcp_listeners=""
     fi
     [ -z "$ss_err" ] || rm -f -- "$ss_err"
@@ -334,30 +334,30 @@ detect_native_components() {
        [ -f "/usr/local/bin/ollama" ] || \
        [ -f "/usr/bin/ollama" ] || \
        [ -d "/usr/share/ollama" ]; then
-        NATIVE_OLLAMA=true
+        native_ollama=true
     fi
 
     # Open WebUI native: pip package
     if pip show open-webui &>/dev/null; then
-        NATIVE_OPENWEBUI=true
+        native_openwebui=true
     fi
-    if port_used_outside_docker "$OPEN_WEBUI_PORT" "$tcp_listeners"; then
-        WEBUI_PORT_USED=true
+    if port_used_outside_docker "$openwebui_port" "$tcp_listeners"; then
+        webuiport_used=true
     fi
 
     # Portainer native: process on port 9000 outside Docker
-    if port_used_outside_docker "$PORTAINER_PORT" "$tcp_listeners"; then
-        NATIVE_PORTAINER=true
+    if port_used_outside_docker "$portainer_port" "$tcp_listeners"; then
+        native_portainer=true
     fi
 }
 
 # NATIVE REMOVAL
 # Offer removal of detected native applications
 remove_native_components() {
-    if [ "$NATIVE_OLLAMA" = true ]; then
+    if [ "$native_ollama" = true ]; then
         echo ""
         warn "Native Ollama found outside Docker -alert"
-        echo -e " ${DIM}Paths: /usr/local/bin/ollama /usr/share/ollama ~/.ollama${RESET}"
+        echo -e " ${text_dim}Paths: /usr/local/bin/ollama /usr/share/ollama ~/.ollama${text_reset}"
         read -rp " Remove native Ollama? [y/N]: " confirm
         if [[ "$confirm" =~ ^[yY]$ ]]; then
             systemctl stop ollama 2>/dev/null || true
@@ -372,7 +372,7 @@ remove_native_components() {
         fi
     fi
 
-    if [ "$NATIVE_OPENWEBUI" = true ]; then
+    if [ "$native_openwebui" = true ]; then
         echo ""
         warn "Native Open WebUI detected outside Docker -alert"
         read -rp " Remove native Open WebUI (pip uninstall)? [y/N]: " confirm
@@ -381,17 +381,17 @@ remove_native_components() {
                 ok "Native Open WebUI removed"
             else
                 warn "Open WebUI pip uninstall failed -alert"
-                NATIVE_FAILED+=("open-webui")
+                native_failed+=("open-webui")
             fi
         fi
     fi
 
-    if [ "$NATIVE_PORTAINER" = true ]; then
+    if [ "$native_portainer" = true ]; then
         echo ""
-        warn "port ${PORTAINER_PORT} used outside Docker -alert"
+        warn "port ${portainer_port} used outside Docker -alert"
         read -rp " Do you want to review and stop it manually? [y/N]: " confirm
         if [[ "$confirm" =~ ^[yY]$ ]]; then
-            ss -tlnp | grep -E ":${PORTAINER_PORT}[[:space:]]"
+            ss -tlnp | grep -E ":${portainer_port}[[:space:]]"
         fi
     fi
 }
@@ -401,31 +401,31 @@ remove_native_components() {
 # ------------------------------------------------------------------------------
 
 # Independent from Apps -- fetched live, not hardcoded
-SELECTED_MODEL=""
+selected_model=""
 
 # COLORS
 # Keep display variables empty for plain terminal output
-RED=''
-GREEN=''
-YELLOW=''
-CYAN=''
-MAGENTA=''
-WHITE=''
-DIM=''
-BOLD=''
-RESET=''
+text_red=''
+text_green=''
+text_yellow=''
+text_cyan=''
+text_magenta=''
+text_white=''
+text_dim=''
+text_bold=''
+text_reset=''
 
 # DISPLAY
 # Render terminal headings and status messages
 header() {
     echo ""
     echo "==== $1 ===="
-    echo -e " ${DIM}Base directory: ${WHITE}${AI_BASE_DIR}${RESET}"
+    echo -e " ${text_dim}Base directory: ${text_white}${aibase_dir}${text_reset}"
 }
 
 ok() { info "$*"; }
-step() { echo -e "\n ${MAGENTA}>>${RESET} ${BOLD}$*${RESET}"; }
-line() { echo -e " ${DIM}------------------------------------------------${RESET}"; }
+step() { echo -e "\n ${text_magenta}>>${text_reset} ${text_bold}$*${text_reset}"; }
+line() { echo -e " ${text_dim}------------------------------------------------${text_reset}"; }
 
 finish() {
     log "INFO: aistack done"
@@ -437,7 +437,7 @@ finish() {
 # Unofficial endpoint (no documented public API for the full library),
 # returns Ollama's own featured-models list: name + size, no license/RAM info.
 fetch_available_models() {
-    AVAILABLE_MODELS=()
+    available_models=()
 
     local max_attempts=5
     local attempt=1
@@ -459,10 +459,10 @@ fetch_available_models() {
 
     while IFS=$'\t' read -r name size; do
         [[ "${name##*/}" == *:* ]] || name+=":latest"
-        AVAILABLE_MODELS+=("${name}|${size}")
+        available_models+=("${name}|${size}")
     done < <(jq -r '.models[] | [.name, .size] | @tsv' <<<"$json")
 
-    [ "${#AVAILABLE_MODELS[@]}" -gt 0 ]
+    [ "${#available_models[@]}" -gt 0 ]
 }
 
 # MODEL SELECTION
@@ -472,40 +472,40 @@ select_model() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Fetching current model catalog from ollama.com..."
     if ! fetch_available_models; then
         err "model catalog unavailable; download aborted -abort"
-        SELECTED_MODEL=""
+        selected_model=""
         return 1
     fi
 
     echo ""
     echo "==== Available Models (live catalog) ===="
 
-    local i=1
+    local model_index=1
     local entry name size_h
-    for entry in "${AVAILABLE_MODELS[@]}"; do
+    for entry in "${available_models[@]}"; do
         name="${entry%%|*}"
         size_h=$(numfmt --to=iec --suffix=B "${entry##*|}" 2>/dev/null || echo "${entry##*|}")
-        echo -e " ${WHITE}$i)${RESET} $name ${DIM}(${size_h})${RESET}"
-        i=$((i+1))
+        echo -e " ${text_white}$model_index)${text_reset} $name ${text_dim}(${size_h})${text_reset}"
+        model_index=$((model_index+1))
     done
 
     echo "0) Cancel"
-    read -rp " -> Select model [0-${#AVAILABLE_MODELS[@]}]: " choice
+    read -rp " -> Select model [0-${#available_models[@]}]: " choice
     echo ""
 
     if [[ "$choice" == "0" ]]; then
-        SELECTED_MODEL=""
+        selected_model=""
         info "model selection cancelled -skip"
         return 0
-    elif [[ "$choice" =~ $UH_UINT ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "${#AVAILABLE_MODELS[@]}" ]; then
-        SELECTED_MODEL="${AVAILABLE_MODELS[$((choice-1))]%%|*}"
+    elif [[ "$choice" =~ $UH_UINT ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "${#available_models[@]}" ]; then
+        selected_model="${available_models[$((choice-1))]%%|*}"
     else
         err "Invalid selection -abort"
-        SELECTED_MODEL=""
+        selected_model=""
         return 1
     fi
 
     echo ""
-    ok "Model selected: ${SELECTED_MODEL}"
+    ok "Model selected: ${selected_model}"
     sleep 1
 }
 
@@ -531,11 +531,11 @@ install_docker() {
             rm -rf -- "$key_stage"
             exit 1
         fi
-        DOCKER_GPG_FINGERPRINT=$(gpg --with-fingerprint --with-colons "$key_stage/key.asc" 2>/dev/null \
+        dockergpg_fingerprint=$(gpg --with-fingerprint --with-colons "$key_stage/key.asc" 2>/dev/null \
             | awk -F: '/^fpr/{print $10; exit}')
-        DOCKER_GPG_EXPECTED="9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
-        if [ "$DOCKER_GPG_FINGERPRINT" != "$DOCKER_GPG_EXPECTED" ]; then
-            err "[1/2] Got: ${DOCKER_GPG_FINGERPRINT:-<empty>}"
+        dockergpg_expected="9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
+        if [ "$dockergpg_fingerprint" != "$dockergpg_expected" ]; then
+            err "[1/2] Got: ${dockergpg_fingerprint:-<empty>}"
             err "[2/2] Docker GPG key fingerprint mismatch -abort"
             rm -rf -- "$key_stage"
             exit 1
@@ -586,20 +586,20 @@ install_docker() {
     else
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Installing Portainer..."
         docker volume create portainer_data 2>/dev/null || true
-        docker run -d -p ${PORTAINER_PORT}:9000 --name portainer --restart=always \
+        docker run -d -p ${portainer_port}:9000 --name portainer --restart=always \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v portainer_data:/data portainer/portainer-ce:lts \
             || abort "cannot start Portainer -abort"
 
         ok "Portainer installed"
-        info "Access: http://localhost:${PORTAINER_PORT}"
+        info "Access: http://localhost:${portainer_port}"
     fi
 }
 
 # GPU SUPPORT
 # Install NVIDIA container support when a compatible GPU is detected
 install_nvidia_docker() {
-    if [ "$HAS_GPU" = true ] && [ "$HAS_NVIDIA_DOCKER" = false ]; then
+    if [ "$has_gpu" = true ] && [ "$hasnvidia_docker" = false ]; then
         step "Installing NVIDIA Container Toolkit"
 
         # Add NVIDIA repository - using keyrings (apt-key is deprecated)
@@ -664,7 +664,7 @@ EOF
         fi
 
         systemctl restart docker
-        HAS_NVIDIA_DOCKER=true
+        hasnvidia_docker=true
         ok "NVIDIA Container Toolkit installed"
     fi
 }
@@ -674,14 +674,14 @@ EOF
 create_docker_compose() {
         step "Creating docker-compose.yml"
 
-        mkdir -p "${AI_BASE_DIR}"
+        mkdir -p "${aibase_dir}"
 
         # Determine GPU runtime for Ollama
-        local OLLAMA_RUNTIME=""
-        local OLLAMA_GPU_DEVICES=""
-        if [ "$HAS_NVIDIA_DOCKER" = true ]; then
-                OLLAMA_RUNTIME="    runtime: nvidia"
-                OLLAMA_GPU_DEVICES="
+        local ollama_runtime=""
+        local ollamagpu_devices=""
+        if [ "$hasnvidia_docker" = true ]; then
+                ollama_runtime="    runtime: nvidia"
+                ollamagpu_devices="
     deploy:
       resources:
         reservations:
@@ -691,7 +691,7 @@ create_docker_compose() {
               capabilities: [gpu]"
         fi
 
-        cat > "${AI_BASE_DIR}/docker-compose.yml" << EOF
+        cat > "${aibase_dir}/docker-compose.yml" << EOF
 services:
   # Ollama service - AI model runner
   ollama:
@@ -699,12 +699,12 @@ services:
     container_name: ollama
     restart: always
     volumes:
-      - ${AI_BASE_DIR}/ollama/models:/root/.ollama
+      - ${aibase_dir}/ollama/models:/root/.ollama
     ports:
-      - "127.0.0.1:${OLLAMA_PORT}:11434"
+      - "127.0.0.1:${ollama_port}:11434"
     environment:
       - OLLAMA_HOST=0.0.0.0
-${OLLAMA_RUNTIME}${OLLAMA_GPU_DEVICES}
+${ollama_runtime}${ollamagpu_devices}
 
   # Open WebUI - Chat interface
   open-webui:
@@ -712,11 +712,11 @@ ${OLLAMA_RUNTIME}${OLLAMA_GPU_DEVICES}
     container_name: open-webui
     restart: always
     volumes:
-      - ${AI_BASE_DIR}/open-webui/data:/app/backend/data
+      - ${aibase_dir}/open-webui/data:/app/backend/data
     ports:
-      - "${OPEN_WEBUI_PORT}:8080"
+      - "${openwebui_port}:8080"
     environment:
-      - OLLAMA_BASE_URL=http://ollama:${OLLAMA_PORT}
+      - OLLAMA_BASE_URL=http://ollama:${ollama_port}
     depends_on:
       - ollama
     extra_hosts:
@@ -731,7 +731,7 @@ EOF
 deploy_stack() {
     step "Deploying AI Stack with Docker Compose"
 
-    cd "${AI_BASE_DIR}" || { err "Cannot cd to ${AI_BASE_DIR} -abort"; return 1; }
+    cd "${aibase_dir}" || { err "Cannot cd to ${aibase_dir} -abort"; return 1; }
 
     # Pull images with retry logic (large images can fail on unstable connections)
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Pulling Docker images (may take several minutes)..."
@@ -749,7 +749,7 @@ deploy_stack() {
 
     # Start services
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Starting services..."
-    docker compose up -d
+    docker compose up -d || abort "cannot start AI containers -abort"
 
     ok "AI Stack deployed successfully"
 }
@@ -767,7 +767,7 @@ require_ollama_running() {
     fi
     if ! docker ps --format '{{.Names}}' | grep -q "^ollama$"; then
         err "Ollama container is not running -abort"
-        info "cd ${AI_BASE_DIR} && docker compose up -d"
+        info "cd ${aibase_dir} && docker compose up -d"
         return 1
     fi
 }
@@ -787,19 +787,19 @@ model_is_installed() {
 # MODEL DOWNLOAD
 # Download the selected model into Ollama
 download_model() {
-    if [[ -z "${SELECTED_MODEL:-}" ]]; then
+    if [[ -z "${selected_model:-}" ]]; then
         info "No model selected -skip"
         return 0
     fi
-    [[ "${SELECTED_MODEL##*/}" == *:* ]] || SELECTED_MODEL+=":latest"
-    step "Downloading model: ${SELECTED_MODEL}"
+    [[ "${selected_model##*/}" == *:* ]] || selected_model+=":latest"
+    step "Downloading model: ${selected_model}"
     require_ollama_running || return 1
 
     # Wait for Ollama to be ready
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Waiting for Ollama service to be ready..."
     local max_attempts=30
     local attempt=0
-    while ! curl -s --connect-timeout 2 "http://localhost:${OLLAMA_PORT}/api/tags" &>/dev/null; do
+    while ! curl -s --connect-timeout 2 "http://localhost:${ollama_port}/api/tags" &>/dev/null; do
         sleep 2
         attempt=$((attempt + 1))
         if [ $attempt -ge $max_attempts ]; then
@@ -809,17 +809,17 @@ download_model() {
     done
 
     # Check if model already exists
-    if model_is_installed "$SELECTED_MODEL"; then
-        info "Model ${SELECTED_MODEL} already downloaded -skip"
+    if model_is_installed "$selected_model"; then
+        info "Model ${selected_model} already downloaded -skip"
         return 0
     fi
 
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Downloading ${SELECTED_MODEL} (may take several minutes)..."
-    if ! docker exec ollama ollama pull "${SELECTED_MODEL}"; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Downloading ${selected_model} (may take several minutes)..."
+    if ! docker exec ollama ollama pull "${selected_model}"; then
         err "model download failed -abort"
         return 1
     fi
-    ok "Model ${SELECTED_MODEL} downloaded successfully"
+    ok "Model ${selected_model} downloaded successfully"
 }
 
 # INSTALLED MODELS
@@ -836,12 +836,12 @@ list_installed_models() {
     fi
 
     echo ""
-    echo -e " ${BOLD}Installed models:${RESET}"
+    echo -e " ${text_bold}Installed models:${text_reset}"
     echo ""
     echo "$models" | while read -r line; do
         local name=$(echo "$line" | awk '{print $1}')
         local size=$(echo "$line" | awk '{print $3, $4}')
-        echo -e " ${WHITE}*${RESET} $name ${DIM}($size)${RESET}"
+        echo -e " ${text_white}*${text_reset} $name ${text_dim}($size)${text_reset}"
     done
     echo ""
 }
@@ -864,13 +864,13 @@ remove_model() {
 
     echo ""
     echo "==== Installed Models ===="
-    local i=1
+    local model_index=1
     for model in "${models_list[@]}"; do
-        echo -e " ${WHITE}$i)${RESET} $model"
-        i=$((i+1))
+        echo -e " ${text_white}$model_index)${text_reset} $model"
+        model_index=$((model_index+1))
     done
     echo ""
-    echo -e " ${WHITE}0)${RESET} Cancel"
+    echo -e " ${text_white}0)${text_reset} Cancel"
     read -rp " -> Select model to remove [0-${#models_list[@]}]: " choice
     echo ""
 
@@ -893,7 +893,7 @@ remove_model() {
 replace_current_model() {
     require_ollama_running || return 1
 
-    local models_list=() model current_model i=1
+    local models_list=() model current_model model_index=1
     mapfile -t models_list < <(docker exec ollama ollama list 2>/dev/null | awk 'NR > 1 {print $1}')
     if [ ${#models_list[@]} -eq 0 ]; then
         info "No models installed to replace"
@@ -903,11 +903,11 @@ replace_current_model() {
     echo ""
     echo "==== Installed Models ===="
     for model in "${models_list[@]}"; do
-        echo -e " ${WHITE}$i)${RESET} $model"
-        i=$((i+1))
+        echo -e " ${text_white}$model_index)${text_reset} $model"
+        model_index=$((model_index+1))
     done
     echo ""
-    echo -e " ${WHITE}0)${RESET} Cancel"
+    echo -e " ${text_white}0)${text_reset} Cancel"
     read -rp " -> Select model to replace [0-${#models_list[@]}]: " choice
     echo ""
     [ "$choice" != "0" ] || return 0
@@ -919,11 +919,11 @@ replace_current_model() {
 
     # Select new model
     select_model || return 1
-    [[ -n "$SELECTED_MODEL" ]] || return 0
+    [[ -n "$selected_model" ]] || return 0
 
     # Remove the old model only after the new one is available
     download_model || return 1
-    if [ "$current_model" != "$SELECTED_MODEL" ]; then
+    if [ "$current_model" != "$selected_model" ]; then
         docker exec ollama ollama rm "$current_model"
         ok "Removed $current_model"
     fi
@@ -939,10 +939,10 @@ menu_models() {
         # Show installed models
         list_installed_models
 
-        echo -e " ${WHITE}1)${RESET} Install additional model"
-        echo -e " ${WHITE}2)${RESET} Remove a model"
-        echo -e " ${WHITE}3)${RESET} Replace current model with another"
-        echo -e " ${WHITE}0)${RESET} Back to main menu"
+        echo -e " ${text_white}1)${text_reset} Install additional model"
+        echo -e " ${text_white}2)${text_reset} Remove a model"
+        echo -e " ${text_white}3)${text_reset} Replace current model with another"
+        echo -e " ${text_white}0)${text_reset} Back to main menu"
         echo -n " -> Option [0]: "
         read -r opt
         echo ""
@@ -954,7 +954,7 @@ menu_models() {
         case "$opt" in
             1)
                 select_model
-                if [[ -n "$SELECTED_MODEL" ]]; then
+                if [[ -n "$selected_model" ]]; then
                     download_model
                 fi
                 finish
@@ -978,9 +978,9 @@ menu_models() {
 install_opencode() {
     step "Installing opencode (optional CLI tool)"
 
-    echo -e " ${DIM} OpenCode runs natively on your system (not in Docker)${RESET}"
-    echo -e " ${DIM} It provides AI assistance directly in your terminal/editor${RESET}"
-    echo -e " ${DIM} You don't need it if you already use Open Web UI${RESET}"
+    echo -e " ${text_dim} OpenCode runs natively on your system (not in Docker)${text_reset}"
+    echo -e " ${text_dim} It provides AI assistance directly in your terminal/editor${text_reset}"
+    echo -e " ${text_dim} You don't need it if you already use Open Web UI${text_reset}"
     echo ""
 
     if command -v opencode &>/dev/null; then
@@ -1355,11 +1355,11 @@ menu_opencode() {
     while true; do
         echo ""
         echo "==== OpenCode Menu ===="
-        echo -e " ${DIM}Runs natively on your system, NOT installed inside Docker${RESET}"
+        echo -e " ${text_dim}Runs natively on your system, NOT installed inside Docker${text_reset}"
         echo ""
-        echo -e " ${WHITE}1)${RESET} OpenCode CLI ${DIM}(terminal AI assistant)${RESET}"
-        echo -e " ${WHITE}2)${RESET} OpenCode Desktop ${DIM}(GUI app, AppImage/.deb)${RESET}"
-        echo -e " ${WHITE}0)${RESET} Back to main menu"
+        echo -e " ${text_white}1)${text_reset} OpenCode CLI ${text_dim}(terminal AI assistant)${text_reset}"
+        echo -e " ${text_white}2)${text_reset} OpenCode Desktop ${text_dim}(GUI app, AppImage/.deb)${text_reset}"
+        echo -e " ${text_white}0)${text_reset} Back to main menu"
         echo -n " -> Option [0]: "
         read -r opt
         echo ""
@@ -1385,12 +1385,12 @@ menu_opencode_cli() {
     while true; do
         echo ""
         echo "==== OpenCode CLI Menu ===="
-        echo -e " ${DIM}Runs natively on your system, NOT installed inside Docker${RESET}"
+        echo -e " ${text_dim}Runs natively on your system, NOT installed inside Docker${text_reset}"
         echo ""
-        echo -e " ${WHITE}1)${RESET} Install"
-        echo -e " ${WHITE}2)${RESET} Update"
-        echo -e " ${WHITE}3)${RESET} Uninstall"
-        echo -e " ${WHITE}0)${RESET} Back"
+        echo -e " ${text_white}1)${text_reset} Install"
+        echo -e " ${text_white}2)${text_reset} Update"
+        echo -e " ${text_white}3)${text_reset} Uninstall"
+        echo -e " ${text_white}0)${text_reset} Back"
         echo -n " -> Option [0]: "
         read -r opt
         echo ""
@@ -1416,12 +1416,12 @@ menu_opencode_desktop() {
     while true; do
         echo ""
         echo "==== OpenCode Desktop Menu ===="
-        echo -e " ${DIM}GUI app (AppImage or .deb), runs natively, NOT installed inside Docker${RESET}"
+        echo -e " ${text_dim}GUI app (AppImage or .deb), runs natively, NOT installed inside Docker${text_reset}"
         echo ""
-        echo -e " ${WHITE}1)${RESET} Install"
-        echo -e " ${WHITE}2)${RESET} Update"
-        echo -e " ${WHITE}3)${RESET} Uninstall"
-        echo -e " ${WHITE}0)${RESET} Back"
+        echo -e " ${text_white}1)${text_reset} Install"
+        echo -e " ${text_white}2)${text_reset} Update"
+        echo -e " ${text_white}3)${text_reset} Uninstall"
+        echo -e " ${text_white}0)${text_reset} Back"
         echo -n " -> Option [0]: "
         read -r opt
         echo ""
@@ -1446,23 +1446,23 @@ menu_opencode_desktop() {
 
 # Optional GUI app - downloaded from GitHub Releases, NOT in Docker
 
-OPENCODE_DESKTOP_REPO="anomalyco/opencode"
-OPENCODE_DESKTOP_STATE_FILE="${AI_BASE_DIR}/.opencode-desktop-state"
-OPENCODE_DESKTOP_APPIMAGE_DIR="${AI_BASE_DIR}/opencode-desktop"
-OPENCODE_DESKTOP_APPIMAGE_PATH="${OPENCODE_DESKTOP_APPIMAGE_DIR}/OpenCodeDesktop.AppImage"
+opencodedesktop_repo="anomalyco/opencode"
+opencodedesktopstate_file="${aibase_dir}/.opencode-desktop-state"
+opencodedesktopappimage_dir="${aibase_dir}/opencode-desktop"
+opencodedesktopappimage_path="${opencodedesktopappimage_dir}/OpenCodeDesktop.AppImage"
 # The .deb's dpkg package name isn't predictable (observed in the wild as
 # plain "opencode", not "opencode-desktop"), but the Electron binary it
 # installs is a stable marker we can reverse-lookup the real package from.
-OPENCODE_DESKTOP_BIN_MARKER="/opt/OpenCode/@opencode-aidesktop"
+opencodedesktopbin_marker="/opt/OpenCode/@opencode-aidesktop"
 
 # Read a single key (FORMAT, VERSION, PKG) from the OpenCode Desktop state file
 _opencode_desktop_state_get() {
     local key="$1"
-    [ -f "$OPENCODE_DESKTOP_STATE_FILE" ] || return 0
+    [ -f "$opencodedesktopstate_file" ] || return 0
     # The trailing || true matters: under `set -e -o pipefail`, grep finding
     # no match (a normal, expected outcome here) would otherwise be treated
     # as a failure and silently kill the whole script.
-    grep "^${key}=" "$OPENCODE_DESKTOP_STATE_FILE" 2>/dev/null | tail -1 | cut -d= -f2- || true
+    grep "^${key}=" "$opencodedesktopstate_file" 2>/dev/null | tail -1 | cut -d= -f2- || true
 }
 
 # Persist which format is installed (appimage or deb), its version, and --
@@ -1474,14 +1474,14 @@ _opencode_desktop_state_write() {
         echo "FORMAT=$format"
         echo "VERSION=$version"
         [ -n "$pkg" ] && echo "PKG=$pkg"
-    } > "$OPENCODE_DESKTOP_STATE_FILE"
-    chown "$local_user" "$OPENCODE_DESKTOP_STATE_FILE"
+    } > "$opencodedesktopstate_file"
+    chown "$local_user" "$opencodedesktopstate_file"
 }
 
 # Detect the installed format ("deb" or "appimage"), if any.
 # Trusts the state file first, then falls back to checking the filesystem
-# directly in case it was installed before this state tracking existed
-# (or installed manually, outside this script).
+# directly, which covers an install with no state file
+# (for example, one done manually, outside this script).
 _opencode_desktop_detect() {
     local format
     format=$(_opencode_desktop_state_get FORMAT)
@@ -1492,11 +1492,11 @@ _opencode_desktop_detect() {
             [ -n "$pkg" ] && dpkg -s "$pkg" &>/dev/null 2>&1 && { echo "deb"; return 0; }
             ;;
         appimage)
-            [ -f "$OPENCODE_DESKTOP_APPIMAGE_PATH" ] && { echo "appimage"; return 0; }
+            [ -f "$opencodedesktopappimage_path" ] && { echo "appimage"; return 0; }
             ;;
     esac
     # Fallback detection (state file missing, stale, or installed outside this script)
-    if [ -f "$OPENCODE_DESKTOP_APPIMAGE_PATH" ]; then
+    if [ -f "$opencodedesktopappimage_path" ]; then
         echo "appimage"
         return 0
     fi
@@ -1520,8 +1520,8 @@ _opencode_desktop_deb_pkg() {
         return 0
     fi
 
-    if [ -e "$OPENCODE_DESKTOP_BIN_MARKER" ]; then
-        pkg=$(dpkg -S "$OPENCODE_DESKTOP_BIN_MARKER" 2>/dev/null | cut -d: -f1 | head -1 || true)
+    if [ -e "$opencodedesktopbin_marker" ]; then
+        pkg=$(dpkg -S "$opencodedesktopbin_marker" 2>/dev/null | cut -d: -f1 | head -1 || true)
         if [ -n "$pkg" ] && dpkg -s "$pkg" &>/dev/null 2>&1; then
             echo "$pkg"
             return 0
@@ -1545,7 +1545,7 @@ _opencode_desktop_deb_pkg() {
 _opencode_desktop_release_json() {
     # || true: a failed/rate-limited request must not kill the script -- the
     # caller checks for an empty result and falls back accordingly.
-    curl -fsSL "https://api.github.com/repos/${OPENCODE_DESKTOP_REPO}/releases/latest" 2>/dev/null || true
+    curl -fsSL "https://api.github.com/repos/${opencodedesktop_repo}/releases/latest" 2>/dev/null || true
 }
 
 _opencode_desktop_version_from_json() {
@@ -1594,7 +1594,7 @@ _opencode_desktop_resolve_release() {
         # GitHub API unreachable/rate-limited -- fall back to the redirect
         # trick: /releases/latest redirects to /releases/tag/<version>
         version=$(curl -fsSL -o /dev/null -w '%{url_effective}' \
-            "https://github.com/${OPENCODE_DESKTOP_REPO}/releases/latest" 2>/dev/null | sed -E 's#.*/tag/##' || true)
+            "https://github.com/${opencodedesktop_repo}/releases/latest" 2>/dev/null | sed -E 's#.*/tag/##' || true)
     fi
 
     if [ -z "$url" ] && [ -n "$version" ]; then
@@ -1612,7 +1612,7 @@ _opencode_desktop_resolve_release() {
         # Unverified -- may 404 if the convention changed again.
         local guess_arch
         guess_arch=$(_opencode_desktop_guess_arch_for_ext "$ext")
-        url="https://github.com/${OPENCODE_DESKTOP_REPO}/releases/download/${version}/opencode-desktop-linux-${guess_arch}.${ext}"
+        url="https://github.com/${opencodedesktop_repo}/releases/download/${version}/opencode-desktop-linux-${guess_arch}.${ext}"
         warn "using unverified download URL -fallback" >&2
     fi
 
@@ -1669,8 +1669,8 @@ _opencode_desktop_guess_arch_for_ext() {
 _opencode_desktop_choose_format() {
     echo "" >&2
     echo "==== OpenCode Desktop Format ====" >&2
-    echo -e " ${WHITE}1)${RESET} AppImage ${DIM}(portable, no apt involved, easy to remove)${RESET}" >&2
-    echo -e " ${WHITE}2)${RESET} .deb ${DIM}(installed as a native package via apt/dpkg)${RESET}" >&2
+    echo -e " ${text_white}1)${text_reset} AppImage ${text_dim}(portable, no apt involved, easy to remove)${text_reset}" >&2
+    echo -e " ${text_white}2)${text_reset} .deb ${text_dim}(installed as a native package via apt/dpkg)${text_reset}" >&2
     read -rp " -> Format [1-2] [1]: " choice
     echo "" >&2
     if [ -z "$choice" ]; then
@@ -1690,8 +1690,8 @@ _opencode_desktop_choose_format() {
 install_opencode_desktop() {
     step "Installing OpenCode Desktop (optional GUI app)"
 
-    echo -e " ${DIM} OpenCode Desktop is a separate GUI app, distinct from OpenCode CLI${RESET}"
-    echo -e " ${DIM} Downloaded directly from GitHub Releases (not inside Docker)${RESET}"
+    echo -e " ${text_dim} OpenCode Desktop is a separate GUI app, distinct from OpenCode CLI${text_reset}"
+    echo -e " ${text_dim} Downloaded directly from GitHub Releases (not inside Docker)${text_reset}"
     echo ""
 
     local existing_format
@@ -1801,10 +1801,10 @@ install_opencode_desktop() {
             retry_cmd "install packages" apt-get install -y libfuse2 &>/dev/null || abort "package installation failed -abort"
         fi
 
-        sudo -u "$local_user" bash -c "mkdir -p '$OPENCODE_DESKTOP_APPIMAGE_DIR'"
-        mv -T -- "$asset_tmp" "$OPENCODE_DESKTOP_APPIMAGE_PATH"
-        chown "$local_user" "$OPENCODE_DESKTOP_APPIMAGE_PATH"
-        chmod +x "$OPENCODE_DESKTOP_APPIMAGE_PATH"
+        sudo -u "$local_user" bash -c "mkdir -p '$opencodedesktopappimage_dir'"
+        mv -T -- "$asset_tmp" "$opencodedesktopappimage_path"
+        chown "$local_user" "$opencodedesktopappimage_path"
+        chmod +x "$opencodedesktopappimage_path"
 
         local desktop_dir="/home/$local_user/.local/share/applications"
         mkdir -p "$desktop_dir"
@@ -1812,7 +1812,7 @@ install_opencode_desktop() {
 [Desktop Entry]
 Name=OpenCode Desktop
 Comment=AI coding agent (desktop app)
-Exec=${OPENCODE_DESKTOP_APPIMAGE_PATH} --no-sandbox
+Exec=${opencodedesktopappimage_path} --no-sandbox
 Icon=opencode-desktop
 Terminal=false
 Type=Application
@@ -1822,7 +1822,7 @@ EOF
 
         cat > /usr/local/bin/opencode-desktop << EOF
 #!/bin/bash
-exec ${OPENCODE_DESKTOP_APPIMAGE_PATH} --no-sandbox "\$@"
+exec ${opencodedesktopappimage_path} --no-sandbox "\$@"
 EOF
         chmod +x /usr/local/bin/opencode-desktop
 
@@ -1929,10 +1929,10 @@ update_opencode_desktop() {
             return 1
         fi
 
-        sudo -u "$local_user" bash -c "mkdir -p '$OPENCODE_DESKTOP_APPIMAGE_DIR'"
-        mv -T -- "$asset_tmp" "$OPENCODE_DESKTOP_APPIMAGE_PATH"
-        chown "$local_user" "$OPENCODE_DESKTOP_APPIMAGE_PATH"
-        chmod +x "$OPENCODE_DESKTOP_APPIMAGE_PATH"
+        sudo -u "$local_user" bash -c "mkdir -p '$opencodedesktopappimage_dir'"
+        mv -T -- "$asset_tmp" "$opencodedesktopappimage_path"
+        chown "$local_user" "$opencodedesktopappimage_path"
+        chmod +x "$opencodedesktopappimage_path"
 
         _opencode_desktop_state_write "appimage" "$version"
         ok "OpenCode Desktop updated to $version"
@@ -1976,8 +1976,8 @@ uninstall_opencode_desktop() {
         fi
         ok "OpenCode Desktop package removed ($pkg_name)"
     else
-        rm -f "$OPENCODE_DESKTOP_APPIMAGE_PATH"
-        rmdir "$OPENCODE_DESKTOP_APPIMAGE_DIR" 2>/dev/null || true
+        rm -f "$opencodedesktopappimage_path"
+        rmdir "$opencodedesktopappimage_dir" 2>/dev/null || true
         rm -f /usr/local/bin/opencode-desktop
         rm -f "/home/$local_user/.local/share/applications/opencode-desktop.desktop"
         ok "OpenCode Desktop (AppImage) removed"
@@ -2002,7 +2002,7 @@ uninstall_opencode_desktop() {
         fi
     fi
 
-    rm -f "$OPENCODE_DESKTOP_STATE_FILE"
+    rm -f "$opencodedesktopstate_file"
 }
 
 # ------------------------------------------------------------------------------
@@ -2035,7 +2035,7 @@ uninstall_open_webui() {
 
         read -rp " Remove Open Web UI data? [y/N]: " confirm
         if [[ "$confirm" =~ ^[yY]$ ]]; then
-            rm -rf "${AI_BASE_DIR}/open-webui/data" \
+            rm -rf "${aibase_dir}/open-webui/data" \
                 || abort "cannot remove Open Web UI data -abort"
             ok "Open Web UI data removed"
         fi
@@ -2047,7 +2047,7 @@ uninstall_open_webui() {
     echo ""
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Checking for native Open WebUI outside Docker..."
     detect_native_components
-    if [ "$NATIVE_OPENWEBUI" = true ]; then
+    if [ "$native_openwebui" = true ]; then
         remove_native_components
     fi
 }
@@ -2079,7 +2079,7 @@ uninstall_ollama_container() {
 
             read -rp " Remove downloaded models? [y/N]: " confirm
             if [[ "$confirm" =~ ^[yY]$ ]]; then
-                rm -rf "${AI_BASE_DIR}/ollama/models" \
+                rm -rf "${aibase_dir}/ollama/models" \
                     || abort "cannot remove downloaded models -abort"
                 ok "Models removed"
             fi
@@ -2092,7 +2092,7 @@ uninstall_ollama_container() {
     echo ""
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Checking for native Ollama outside Docker..."
     detect_native_components
-    if [ "$NATIVE_OLLAMA" = true ]; then
+    if [ "$native_ollama" = true ]; then
         remove_native_components
     fi
 }
@@ -2138,7 +2138,7 @@ uninstall_models_only() {
         local models
         models=$(docker exec ollama ollama list 2>/dev/null | tail -n +2 | awk '{print $1}' | tr '\n' ', ')
         if [[ -n "$models" ]]; then
-            echo -e " ${DIM}Installed models: ${models}${RESET}"
+            echo -e " ${text_dim}Installed models: ${models}${text_reset}"
             echo ""
             read -rp " Remove ALL models? [y/N]: " confirm
             if [[ "$confirm" =~ ^[yY]$ ]]; then
@@ -2162,7 +2162,7 @@ uninstall_all() {
     local cleanup_failed=()
 
     echo ""
-    echo -e "${BOLD}ATTENTION! This will remove ALL containers, images, volumes, and data${RESET}"
+    echo -e "${text_bold}ATTENTION! This will remove ALL containers, images, volumes, and data${text_reset}"
     echo ""
     read -rp " Are you sure? Type 'CONFIRM' to continue: " confirm
     if [[ "$confirm" != "CONFIRM" ]]; then
@@ -2173,8 +2173,8 @@ uninstall_all() {
 
     # AI Stack containers (Ollama + Open WebUI)
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: AI Stack containers (Ollama + Open WebUI)..."
-    if command -v docker &>/dev/null && [ -f "${AI_BASE_DIR}/docker-compose.yml" ]; then
-        if cd "${AI_BASE_DIR}" && docker compose down -v >/dev/null 2>&1; then
+    if command -v docker &>/dev/null && [ -f "${aibase_dir}/docker-compose.yml" ]; then
+        if cd "${aibase_dir}" && docker compose down -v >/dev/null 2>&1; then
             ok "Containers stopped and removed"
         else
             warn "Compose down failed, containers may remain -alert"
@@ -2253,15 +2253,15 @@ uninstall_all() {
     fi
 
     # AI data directory
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: AI data directory (${AI_BASE_DIR})..."
-    if [ -d "${AI_BASE_DIR}" ]; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: AI data directory (${aibase_dir})..."
+    if [ -d "${aibase_dir}" ]; then
         read -rp " Remove all AI data? [y/N]: " remove_data
         if [[ "$remove_data" =~ ^[yY]$ ]]; then
-            if [ -d "${AI_BASE_DIR}/lmstudio" ]; then
-                find "${AI_BASE_DIR}" -mindepth 1 -maxdepth 1 ! -name "lmstudio" -exec rm -rf {} +
+            if [ -d "${aibase_dir}/lmstudio" ]; then
+                find "${aibase_dir}" -mindepth 1 -maxdepth 1 ! -name "lmstudio" -exec rm -rf {} +
                 ok "Data removed (lmstudio directory preserved)"
             else
-                rm -rf "${AI_BASE_DIR}"
+                rm -rf "${aibase_dir}"
                 ok "Data removed"
             fi
         else
@@ -2275,7 +2275,7 @@ uninstall_all() {
     remove_native_components
 
     echo ""
-    if [ ${#purge_failed[@]} -gt 0 ] || [ ${#NATIVE_FAILED[@]} -gt 0 ] \
+    if [ ${#purge_failed[@]} -gt 0 ] || [ ${#native_failed[@]} -gt 0 ] \
        || [ ${#cleanup_failed[@]} -gt 0 ]; then
         warn "AI Stack uninstalled, cleanup pending -alert"
     else
@@ -2287,10 +2287,10 @@ uninstall_all() {
 # Report the installed components and their current state
 status_all() {
     echo ""
-    echo -e " ${BOLD}${CYAN}--- AI STACK STATUS -----------------------------${RESET}"
-    echo -e " ${DIM}$(date '+%Y-%m-%d %H:%M:%S')${RESET}"
+    echo -e " ${text_bold}${text_cyan}--- AI STACK STATUS -----------------------------${text_reset}"
+    echo -e " ${text_dim}$(date '+%Y-%m-%d %H:%M:%S')${text_reset}"
 
-    echo -e "\n ${BOLD}--- Docker ---------------------------------------${RESET}"
+    echo -e "\n ${text_bold}--- Docker ---------------------------------------${text_reset}"
     if docker --version >/dev/null 2>&1; then
         ok "Docker installed: $(docker --version)"
         info "Docker Compose: $(docker compose version 2>/dev/null || echo 'N/A')"
@@ -2298,19 +2298,19 @@ status_all() {
         warn "Docker NOT installed -alert"
     fi
 
-    echo -e "\n ${BOLD}--- Portainer ------------------------------------${RESET}"
+    echo -e "\n ${text_bold}--- Portainer ------------------------------------${text_reset}"
     if command -v docker &>/dev/null && docker ps --format '{{.Names}}' 2>/dev/null | grep -q "^portainer$"; then
-        ok "Portainer running: http://localhost:${PORTAINER_PORT}"
+        ok "Portainer running: http://localhost:${portainer_port}"
     elif command -v docker &>/dev/null && docker ps -a --format '{{.Names}}' | grep -q "^portainer$"; then
         warn "Portainer container stopped -alert"
     else
         warn "Portainer not running -alert"
     fi
 
-    echo -e "\n ${BOLD}--- Ollama ---------------------------------------${RESET}"
+    echo -e "\n ${text_bold}--- Ollama ---------------------------------------${text_reset}"
     if command -v docker &>/dev/null && docker ps --format '{{.Names}}' 2>/dev/null | grep -q "^ollama$"; then
         ok "Ollama container running"
-        if curl -s --connect-timeout 2 "http://localhost:${OLLAMA_PORT}/api/tags" &>/dev/null; then
+        if curl -s --connect-timeout 2 "http://localhost:${ollama_port}/api/tags" &>/dev/null; then
             ok "Ollama API responding"
             local models
             models=$(docker exec ollama ollama list 2>/dev/null | tail -n +2 | awk '{print $1}' | tr '\n' ' ' || echo "none")
@@ -2322,16 +2322,16 @@ status_all() {
         warn "Ollama container NOT running -alert"
     fi
 
-    echo -e "\n ${BOLD}--- Open WebUI -----------------------------------${RESET}"
+    echo -e "\n ${text_bold}--- Open WebUI -----------------------------------${text_reset}"
     if command -v docker &>/dev/null && docker ps --format '{{.Names}}' 2>/dev/null | grep -q "^open-webui$"; then
-        ok "Open WebUI running: http://localhost:${OPEN_WEBUI_PORT}"
+        ok "Open WebUI running: http://localhost:${openwebui_port}"
     elif command -v docker &>/dev/null && docker ps -a --format '{{.Names}}' | grep -q "^open-webui$"; then
         warn "Open WebUI container stopped -alert"
     else
         warn "Open WebUI NOT running -alert"
     fi
 
-    echo -e "\n ${BOLD}--- OpenCode (optional) -------------------------${RESET}"
+    echo -e "\n ${text_bold}--- OpenCode (optional) -------------------------${text_reset}"
     if command -v opencode &>/dev/null; then
         ok "opencode CLI installed: $(which opencode)"
     else
@@ -2347,10 +2347,10 @@ status_all() {
         info "OpenCode Desktop NOT installed (optional, GUI app)"
     fi
 
-    echo -e "\n ${BOLD}--- GPU -----------------------------------------${RESET}"
-    if [ "$HAS_GPU" = true ]; then
+    echo -e "\n ${text_bold}--- GPU -----------------------------------------${text_reset}"
+    if [ "$has_gpu" = true ]; then
         ok "NVIDIA GPU detected"
-        if [ "$HAS_NVIDIA_DOCKER" = true ]; then
+        if [ "$hasnvidia_docker" = true ]; then
             ok "NVIDIA runtime configured in Docker"
         else
             warn "NVIDIA runtime not configured in Docker -alert"
@@ -2361,7 +2361,7 @@ status_all() {
 
     echo ""
     line
-    info "Base directory: ${AI_BASE_DIR}"
+    info "Base directory: ${aibase_dir}"
 }
 
 # DOCKER UPDATE
@@ -2381,7 +2381,7 @@ update_docker_portainer() {
         || abort "cannot download Portainer image -abort"
     docker stop portainer >/dev/null 2>&1 || true
     docker rm portainer >/dev/null 2>&1 || true
-    docker run -d -p ${PORTAINER_PORT}:9000 --name portainer --restart=always \
+    docker run -d -p ${portainer_port}:9000 --name portainer --restart=always \
         -v /var/run/docker.sock:/var/run/docker.sock \
         -v portainer_data:/data portainer/portainer-ce:lts >/dev/null \
         || abort "cannot start Portainer -abort"
@@ -2415,19 +2415,19 @@ update_ai_containers() {
 update_components() {
     step "Updating AI Stack Components"
 
-    if [ ! -f "${AI_BASE_DIR}/docker-compose.yml" ]; then
+    if [ ! -f "${aibase_dir}/docker-compose.yml" ]; then
         err "Stack missing; run: ./aistack.sh --install -abort"
         return 1
     fi
 
-    cd "${AI_BASE_DIR}"
+    cd "${aibase_dir}"
 
     echo ""
     echo "==== AI Stack Update Menu ===="
-    echo -e " ${WHITE}1)${RESET} Update All (Docker + Portainer + Ollama + LLM + Open WebUI)"
-    echo -e " ${WHITE}2)${RESET} Update Ollama + LLM + Open WebUI"
-    echo -e " ${WHITE}3)${RESET} Update Docker + Portainer"
-    echo -e " ${WHITE}0)${RESET} Back"
+    echo -e " ${text_white}1)${text_reset} Update All (Docker + Portainer + Ollama + LLM + Open WebUI)"
+    echo -e " ${text_white}2)${text_reset} Update Ollama + LLM + Open WebUI"
+    echo -e " ${text_white}3)${text_reset} Update Docker + Portainer"
+    echo -e " ${text_white}0)${text_reset} Back"
     read -rp " -> Select option [0]: " update_opt
     echo ""
     if [ -z "$update_opt" ]; then
@@ -2475,24 +2475,24 @@ install_all() {
     # Check for native installations before proceeding
     detect_native_components
     local native_warn=false
-    [ "$NATIVE_OLLAMA" = true ] && native_warn=true
-    [ "$NATIVE_OPENWEBUI" = true ] && native_warn=true
-    [ "$NATIVE_PORTAINER" = true ] && native_warn=true
-    [ "$WEBUI_PORT_USED" = true ] && native_warn=true
+    [ "$native_ollama" = true ] && native_warn=true
+    [ "$native_openwebui" = true ] && native_warn=true
+    [ "$native_portainer" = true ] && native_warn=true
+    [ "$webuiport_used" = true ] && native_warn=true
 
     if [ "$native_warn" = true ]; then
         echo ""
-        echo -e " ${YELLOW}+-----------------------------------------------------+${RESET}"
-        echo -e " ${YELLOW}| NATIVE COMPONENTS DETECTED OUTSIDE DOCKER |${RESET}"
-        echo -e " ${YELLOW}+-----------------------------------------------------+${RESET}"
+        echo -e " ${text_yellow}+-----------------------------------------------------+${text_reset}"
+        echo -e " ${text_yellow}| NATIVE COMPONENTS DETECTED OUTSIDE DOCKER |${text_reset}"
+        echo -e " ${text_yellow}+-----------------------------------------------------+${text_reset}"
         echo ""
-        [ "$NATIVE_OLLAMA" = true ] && warn "Ollama is installed natively on this system -alert"
-        [ "$NATIVE_OPENWEBUI" = true ] && warn "Open WebUI is installed natively -alert"
-        [ "$WEBUI_PORT_USED" = true ] && warn "A service is using port ${OPEN_WEBUI_PORT} outside Docker -alert"
-        [ "$NATIVE_PORTAINER" = true ] && warn "A service is using port ${PORTAINER_PORT} outside Docker -alert"
+        [ "$native_ollama" = true ] && warn "Ollama is installed natively on this system -alert"
+        [ "$native_openwebui" = true ] && warn "Open WebUI is installed natively -alert"
+        [ "$webuiport_used" = true ] && warn "A service is using port ${openwebui_port} outside Docker -alert"
+        [ "$native_portainer" = true ] && warn "A service is using port ${portainer_port} outside Docker -alert"
         echo ""
-        echo -e " ${DIM}These may conflict with Docker-based installation${RESET}"
-        echo -e " ${DIM}(port conflicts, shared resources, etc.)${RESET}"
+        echo -e " ${text_dim}These may conflict with Docker-based installation${text_reset}"
+        echo -e " ${text_dim}(port conflicts, shared resources, etc.)${text_reset}"
         echo ""
         read -rp " Continue with Docker installation anyway? [y/N]: " proceed
         if [[ ! "$proceed" =~ ^[yY]$ ]]; then
@@ -2517,44 +2517,44 @@ install_all() {
     deploy_stack
     echo ""
 
-    docker restart portainer > /dev/null 2>&1
+    docker restart portainer >/dev/null || abort "cannot restart Portainer -abort"
 
     line
-    ok "${BOLD}AI Stack fully installed and running!${RESET}"
+    ok "${text_bold}AI Stack fully installed and running!${text_reset}"
     echo ""
 
     # POST-INSTALLATION MESSAGE
     # Display the service URLs and follow-up instructions
-    echo -e " ${BOLD}${GREEN}++++++++++++++++++++++++++++++++++++++++++++++++++++++${RESET}"
-    echo -e " ${BOLD}${GREEN} WHAT TO DO NEXT${RESET}"
-    echo -e " ${BOLD}${GREEN}++++++++++++++++++++++++++++++++++++++++++++++++++++++${RESET}"
+    echo -e " ${text_bold}${text_green}++++++++++++++++++++++++++++++++++++++++++++++++++++++${text_reset}"
+    echo -e " ${text_bold}${text_green} WHAT TO DO NEXT${text_reset}"
+    echo -e " ${text_bold}${text_green}++++++++++++++++++++++++++++++++++++++++++++++++++++++${text_reset}"
     echo ""
-    echo -e " ${BOLD}Access your AI services:${RESET}"
+    echo -e " ${text_bold}Access your AI services:${text_reset}"
     echo ""
-    echo -e " ${WHITE}-> Open Web UI:${RESET} ${CYAN}http://localhost:${OPEN_WEBUI_PORT}${RESET}"
-    echo -e " ${WHITE}-> Portainer:${RESET} ${CYAN}http://localhost:${PORTAINER_PORT}${RESET}"
-    echo -e " ${WHITE}-> Ollama API:${RESET} ${CYAN}http://localhost:${OLLAMA_PORT}${RESET}"
+    echo -e " ${text_white}-> Open Web UI:${text_reset} ${text_cyan}http://localhost:${openwebui_port}${text_reset}"
+    echo -e " ${text_white}-> Portainer:${text_reset} ${text_cyan}http://localhost:${portainer_port}${text_reset}"
+    echo -e " ${text_white}-> Ollama API:${text_reset} ${text_cyan}http://localhost:${ollama_port}${text_reset}"
     echo ""
-    echo -e " ${BOLD}First time using Open Web UI:${RESET}"
-    echo -e " ${DIM}1. Open http://localhost:${OPEN_WEBUI_PORT} in your browser${RESET}"
-    echo -e " ${YELLOW} First startup takes 1-2 minutes -- Open WebUI downloads${RESET}"
-    echo -e " ${YELLOW} embedding models on first run. Subsequent starts are instant.${RESET}"
-    echo -e " ${DIM}2. Create an admin account${RESET}"
-    echo -e " ${DIM}3. Go to option 2 in main menu to download a local LLM model${RESET}"
-    echo -e " ${DIM} or connect an API provider (OpenAI, Anthropic, etc.) in Settings${RESET}"
-    echo -e " ${DIM}4. Start chatting!${RESET}"
+    echo -e " ${text_bold}First time using Open Web UI:${text_reset}"
+    echo -e " ${text_dim}1. Open http://localhost:${openwebui_port} in your browser${text_reset}"
+    echo -e " ${text_yellow} First startup takes 1-2 minutes -- Open WebUI downloads${text_reset}"
+    echo -e " ${text_yellow} embedding models on first run. Subsequent starts are instant.${text_reset}"
+    echo -e " ${text_dim}2. Create an admin account${text_reset}"
+    echo -e " ${text_dim}3. Go to option 2 in main menu to download a local LLM model${text_reset}"
+    echo -e " ${text_dim} or connect an API provider (OpenAI, Anthropic, etc.) in Settings${text_reset}"
+    echo -e " ${text_dim}4. Start chatting!${text_reset}"
     echo ""
-    echo -e " ${BOLD}Optional: OpenCode CLI tool${RESET}"
-    echo -e " ${DIM}OpenCode provides AI assistance in your terminal/editor${RESET}"
-    echo -e " ${DIM}To install it, select option 5 from main menu${RESET}"
+    echo -e " ${text_bold}Optional: OpenCode CLI tool${text_reset}"
+    echo -e " ${text_dim}OpenCode provides AI assistance in your terminal/editor${text_reset}"
+    echo -e " ${text_dim}To install it, select option 5 from main menu${text_reset}"
     echo ""
-    echo -e " ${BOLD}Useful commands:${RESET}"
-    echo -e " ${DIM}View logs: cd ${AI_BASE_DIR} && docker compose logs -f${RESET}"
-    echo -e " ${DIM}Stop stack: cd ${AI_BASE_DIR} && docker compose down${RESET}"
-    echo -e " ${DIM}Start stack: cd ${AI_BASE_DIR} && docker compose up -d${RESET}"
-    echo -e " ${DIM}View status: ./aistack.sh --status${RESET}"
+    echo -e " ${text_bold}Useful commands:${text_reset}"
+    echo -e " ${text_dim}View logs: cd ${aibase_dir} && docker compose logs -f${text_reset}"
+    echo -e " ${text_dim}Stop stack: cd ${aibase_dir} && docker compose down${text_reset}"
+    echo -e " ${text_dim}Start stack: cd ${aibase_dir} && docker compose up -d${text_reset}"
+    echo -e " ${text_dim}View status: ./aistack.sh --status${text_reset}"
     echo ""
-    echo -e " ${BOLD}${GREEN}++++++++++++++++++++++++++++++++++++++++++++++++++++++${RESET}"
+    echo -e " ${text_bold}${text_green}++++++++++++++++++++++++++++++++++++++++++++++++++++++${text_reset}"
     echo ""
 }
 
@@ -2564,16 +2564,16 @@ menu_uninstall() {
     while true; do
         echo ""
         echo "==== AI Stack Uninstall Menu ===="
-        echo -e " ${RED}COMPLETE${RESET}"
-        echo -e " ${WHITE}1)${RESET} Uninstall EVERYTHING (containers + Docker + data)"
+        echo -e " ${text_red}COMPLETE${text_reset}"
+        echo -e " ${text_white}1)${text_reset} Uninstall EVERYTHING (containers + Docker + data)"
         echo ""
-        echo -e " ${YELLOW}COMPONENTS${RESET}"
-        echo -e " ${WHITE}2)${RESET} Uninstall Open Web UI only"
-        echo -e " ${WHITE}3)${RESET} Uninstall Ollama only"
-        echo -e " ${WHITE}4)${RESET} Uninstall Portainer only"
-        echo -e " ${WHITE}5)${RESET} Uninstall models only (keep everything else)"
+        echo -e " ${text_yellow}COMPONENTS${text_reset}"
+        echo -e " ${text_white}2)${text_reset} Uninstall Open Web UI only"
+        echo -e " ${text_white}3)${text_reset} Uninstall Ollama only"
+        echo -e " ${text_white}4)${text_reset} Uninstall Portainer only"
+        echo -e " ${text_white}5)${text_reset} Uninstall models only (keep everything else)"
         echo ""
-        echo -e " ${WHITE}0)${RESET} Back to main menu"
+        echo -e " ${text_white}0)${text_reset} Back to main menu"
         echo -n " -> Option [0]: "
         read -r opt
         echo ""
@@ -2614,7 +2614,7 @@ install_lmstudio() {
         return 1
     fi
 
-    if [ -f "${AI_BASE_DIR}/lmstudio/LMStudio.AppImage" ]; then
+    if [ -f "${aibase_dir}/lmstudio/LMStudio.AppImage" ]; then
         ok "LM Studio is already installed"
         return 0
     fi
@@ -2628,9 +2628,9 @@ install_lmstudio() {
 
     # Download AppImage
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Downloading LM Studio AppImage..."
-    sudo -u "$local_user" bash -c "mkdir -p \"${AI_BASE_DIR}/lmstudio\""
+    sudo -u "$local_user" bash -c "mkdir -p \"${aibase_dir}/lmstudio\""
     # download as .part and rename it when complete
-    local appimage="${AI_BASE_DIR}/lmstudio/LMStudio.AppImage"
+    local appimage="${aibase_dir}/lmstudio/LMStudio.AppImage"
     if ! download_file "download LM Studio" "https://lmstudio.ai/download/latest/linux/x64?format=AppImage" \
         "$appimage.part" --progress-bar; then
         err "Failed to download LM Studio -abort"
@@ -2648,7 +2648,7 @@ install_lmstudio() {
 [Desktop Entry]
 Name=LM Studio
 Comment=Run large language models locally
-Exec=${AI_BASE_DIR}/lmstudio/LMStudio.AppImage --no-sandbox
+Exec=${aibase_dir}/lmstudio/LMStudio.AppImage --no-sandbox
 Icon=lmstudio
 Terminal=false
 Type=Application
@@ -2659,7 +2659,7 @@ EOF
     # Create launcher in system PATH
     cat > /usr/local/bin/lmstudio << EOF
 #!/bin/bash
-exec ${AI_BASE_DIR}/lmstudio/LMStudio.AppImage --no-sandbox "\$@"
+exec ${aibase_dir}/lmstudio/LMStudio.AppImage --no-sandbox "\$@"
 EOF
     chmod +x /usr/local/bin/lmstudio
 
@@ -2673,8 +2673,8 @@ uninstall_lmstudio() {
     step "Uninstalling LM Studio"
 
     local found=false
-    [ -f "${AI_BASE_DIR}/lmstudio/LMStudio.AppImage" ] && found=true
-    [ -f "${AI_BASE_DIR}/lmstudio/LMStudio.AppImage.part" ] && found=true
+    [ -f "${aibase_dir}/lmstudio/LMStudio.AppImage" ] && found=true
+    [ -f "${aibase_dir}/lmstudio/LMStudio.AppImage.part" ] && found=true
     [ -f "/usr/local/bin/lmstudio" ] && found=true
     [ -f "/home/$local_user/.local/share/applications/lmstudio.desktop" ] && found=true
 
@@ -2683,8 +2683,8 @@ uninstall_lmstudio() {
         return 0
     fi
 
-    rm -f "${AI_BASE_DIR}/lmstudio/LMStudio.AppImage" "${AI_BASE_DIR}/lmstudio/LMStudio.AppImage.part"
-    rmdir "${AI_BASE_DIR}/lmstudio" 2>/dev/null || true
+    rm -f "${aibase_dir}/lmstudio/LMStudio.AppImage" "${aibase_dir}/lmstudio/LMStudio.AppImage.part"
+    rmdir "${aibase_dir}/lmstudio" 2>/dev/null || true
     rm -f "/usr/local/bin/lmstudio"
     rm -f "/home/$local_user/.local/share/applications/lmstudio.desktop"
 
@@ -2698,9 +2698,9 @@ menu_lmstudio() {
     echo -e " LM Studio is an optional desktop app for running LLMs locally"
     echo -e " It is NOT part of Docker stack and runs natively on your system"
     echo ""
-    echo -e " ${WHITE}1)${RESET} Install LM Studio"
-    echo -e " ${WHITE}2)${RESET} Uninstall LM Studio"
-    echo -e " ${WHITE}0)${RESET} Back to main menu"
+    echo -e " ${text_white}1)${text_reset} Install LM Studio"
+    echo -e " ${text_white}2)${text_reset} Uninstall LM Studio"
+    echo -e " ${text_white}0)${text_reset} Back to main menu"
     echo -n " -> Option [0]: "
     read -r opt
     echo ""
@@ -2722,15 +2722,15 @@ menu_main() {
     while true; do
         header "AI Stack Manager - Dockerized v1.2"
         echo "Ollama . Open Web UI . Portainer"
-        echo -e " ${WHITE}1)${RESET} Install Stack (Docker/Portainer + Ollama + Open WebUI)"
-        echo -e " ${WHITE}2)${RESET} Manage LLM Models (download/remove/change)"
-        echo -e " ${WHITE}3)${RESET} Update Components"
-        echo -e " ${WHITE}4)${RESET} Uninstall Stack Components"
-        echo -e " ${WHITE}5)${RESET} Install/Uninstall OpenCode"
-        echo -e " ${WHITE}6)${RESET} Install/Uninstall LM Studio (optional desktop app)"
-        echo -e " ${WHITE}7)${RESET} Status"
-        echo -e " ${WHITE}8)${RESET} View logs"
-        echo -e " ${WHITE}0)${RESET} Exit"
+        echo -e " ${text_white}1)${text_reset} Install Stack (Docker/Portainer + Ollama + Open WebUI)"
+        echo -e " ${text_white}2)${text_reset} Manage LLM Models (download/remove/change)"
+        echo -e " ${text_white}3)${text_reset} Update Components"
+        echo -e " ${text_white}4)${text_reset} Uninstall Stack Components"
+        echo -e " ${text_white}5)${text_reset} Install/Uninstall OpenCode"
+        echo -e " ${text_white}6)${text_reset} Install/Uninstall LM Studio (optional desktop app)"
+        echo -e " ${text_white}7)${text_reset} Status"
+        echo -e " ${text_white}8)${text_reset} View logs"
+        echo -e " ${text_white}0)${text_reset} Exit"
         echo -n " -> Option [0]: "
         read -r opt
         echo ""
@@ -2747,8 +2747,8 @@ menu_main() {
             5) menu_opencode ;;
             6) menu_lmstudio ;;
             7) detect_gpu; status_all; finish ;;
-            8) if [ -f "${AI_BASE_DIR}/docker-compose.yml" ]; then
-                    cd "${AI_BASE_DIR}" && docker compose logs | less -R
+            8) if [ -f "${aibase_dir}/docker-compose.yml" ]; then
+                    cd "${aibase_dir}" && docker compose logs | less -R
                 fi
                 finish ;;
             0) finish ;;
@@ -2802,7 +2802,7 @@ cli_mode() {
             check_ipv4_interfaces
             check_internet
             select_model
-            if [[ -n "$SELECTED_MODEL" ]]; then
+            if [[ -n "$selected_model" ]]; then
                 download_model
             fi
             ;;

@@ -2,7 +2,7 @@
 ^application/applefile$
 ^application/dos-exe$
 ^application/exe$
-^application/json+oembed$
+^application/json\+oembed$
 ^application/msdos-windows$
 ^application/ogg$
 ^application/vnd.ms.wms-hdr.asfv1$
@@ -23,4 +23,3 @@
 ^audio/
 ^video/
 ^vms/exe$
-^vnd.ms-cab-compressed$

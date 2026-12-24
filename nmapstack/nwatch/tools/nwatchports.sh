@@ -376,7 +376,7 @@ poll_target() {
         write_scan_marker "target" "$target" "$now" 0 "failed"
         return
     }
-    if ! nmap_out=$(nmap -Pn -sT -sU -F -T4 --host-timeout 60s -oG - "$target" 2>"$nmap_err_file") \
+    if ! nmap_out=$(nmap -Pn -sT -sU -F -T4 --defeat-icmp-ratelimit --min-rtt-timeout 500ms --host-timeout 60s -oG - "$target" 2>"$nmap_err_file") \
         || ! printf '%s\n' "$nmap_out" | grep '^Host:.*Ports:' >/dev/null; then
         if ! scan_attempt_failed "target" "$target"; then
             log "WARNING: nmap did not complete for '$target' -alert"

@@ -52,23 +52,23 @@ UH_UINT='^(0|[1-9][0-9]*)$'
 
 # CONFIGURATION
 # Test parameters and log path, meant to be edited by the user
-DURATION=30
-PARALLEL=4
-PING_COUNT=5
-LOG_DIR="./iperf3_logs"
-IPERF_CMD=""
-IPERF_PORT=""
+test_duration=30
+stream_count=4
+ping_count=5
+log_dir="./iperf3_logs"
+iperf_cmd=""
+iperf_port=""
 
 # COLORS
 # Escape codes used by the output helpers
-RED='\033[0;31m'
-GRN='\033[0;32m'
-YLW='\033[1;33m'
-BLU='\033[1;34m'
-CYN='\033[0;36m'
-NC='\033[0m'
+text_red='\033[0;31m'
+text_green='\033[0;32m'
+text_yellow='\033[1;33m'
+text_blue='\033[1;34m'
+text_cyan='\033[0;36m'
+text_reset='\033[0m'
 
-trap 'printf "%s ${RED}ERROR:${NC} interrupted; logs in %s -abort\n" "$(date "+%Y-%m-%d %H:%M:%S")" "$LOG_DIR/" >&2; exit 130' INT TERM
+trap 'printf "%s ${text_red}ERROR:${text_reset} interrupted; logs in %s -abort\n" "$(date "+%Y-%m-%d %H:%M:%S")" "$log_dir/" >&2; exit 130' INT TERM
 
 # ------------------------------------------------------------------------------
 # FUNCTIONS
@@ -76,13 +76,13 @@ trap 'printf "%s ${RED}ERROR:${NC} interrupted; logs in %s -abort\n" "$(date "+%
 
 # OUTPUT HELPERS
 # Single place for the colored ERROR, INFO, WARNING and header lines
-die() { echo -e "$(date '+%Y-%m-%d %H:%M:%S') ${RED}ERROR:${NC} $* -abort" >&2; exit 1; }
-info() { echo -e "$(date '+%Y-%m-%d %H:%M:%S') ${BLU}INFO:${NC} $*"; }
-ok() { echo -e "$(date '+%Y-%m-%d %H:%M:%S') ${GRN}INFO:${NC} $*"; }
-warn() { echo -e "$(date '+%Y-%m-%d %H:%M:%S') ${YLW}WARNING:${NC} $*"; }
-hdr() { echo -e "\n${CYN}--------------------------------------------------${NC}"; \
-         echo -e "${CYN} $*${NC}"; \
-         echo -e "${CYN}--------------------------------------------------${NC}"; }
+die() { echo -e "$(date '+%Y-%m-%d %H:%M:%S') ${text_red}ERROR:${text_reset} $* -abort" >&2; exit 1; }
+info() { echo -e "$(date '+%Y-%m-%d %H:%M:%S') ${text_blue}INFO:${text_reset} $*"; }
+ok() { echo -e "$(date '+%Y-%m-%d %H:%M:%S') ${text_green}INFO:${text_reset} $*"; }
+warn() { echo -e "$(date '+%Y-%m-%d %H:%M:%S') ${text_yellow}WARNING:${text_reset} $*"; }
+hdr() { echo -e "\n${text_cyan}--------------------------------------------------${text_reset}"; \
+         echo -e "${text_cyan} $*${text_reset}"; \
+         echo -e "${text_cyan}--------------------------------------------------${text_reset}"; }
 
 list_ifaces() {
     ip -br link show 2>/dev/null | awk '$1 != "lo" {sub(/@.*/, "", $1); printf "%s %s\n", $1, ($2 == "UP") ? "UP" : "DOWN"}'
@@ -101,7 +101,7 @@ list_ipv4_ifaces() {
 
 select_lan_interface() {
     local -a ifaces
-    local i choice addrs
+    local iface_index choice addrs
     mapfile -t ifaces < <(list_ipv4_ifaces)
     if [ "${#ifaces[@]}" -eq 0 ]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: no active interface with global IPv4 -abort" >&2
@@ -113,9 +113,9 @@ select_lan_interface() {
     fi
     echo "" >&2
     echo "==== Available LAN Interfaces ====" >&2
-    for i in "${!ifaces[@]}"; do
-        addrs=$(ip -4 -o addr show dev "${ifaces[$i]}" scope global | awk '{print $4}' | paste -sd' ')
-        printf ' [%d] %s (UP, %s)\n' "$((i+1))" "${ifaces[$i]}" "$addrs" >&2
+    for iface_index in "${!ifaces[@]}"; do
+        addrs=$(ip -4 -o addr show dev "${ifaces[$iface_index]}" scope global | awk '{print $4}' | paste -sd' ')
+        printf ' [%d] %s (UP, %s)\n' "$((iface_index+1))" "${ifaces[$iface_index]}" "$addrs" >&2
     done
     while true; do
         read -r -p "Select LAN Interface [1-${#ifaces[@]}]: " choice || {
@@ -154,8 +154,8 @@ detect_iperf() {
     local ip="$1" iface="$2"
 
     if port_open "$ip" 5201 "$iface"; then
-        IPERF_CMD="iperf3"
-        IPERF_PORT=5201
+        iperf_cmd="iperf3"
+        iperf_port=5201
         return 0
     fi
 
@@ -176,8 +176,8 @@ run_ping() {
     local iface="$2"
     local log="$3"
     echo "" >> "$log"
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: latency test (ping ${PING_COUNT})" >> "$log"
-    ping -I "$iface" -c "$PING_COUNT" -i 0.5 "$ip" 2>&1 | tee -a "$log"
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: latency test (ping ${ping_count})" >> "$log"
+    ping -I "$iface" -c "$ping_count" -i 0.5 "$ip" 2>&1 | tee -a "$log"
 }
 
 # TCP UPLOAD
@@ -187,8 +187,8 @@ run_iperf3_tcp() {
     local iface="$2"
     local log="$3"
     echo "" >> "$log"
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: iperf TCP test (${PARALLEL} streams)" >> "$log"
-    $IPERF_CMD -c "$ip" -p "$IPERF_PORT" -t "$DURATION" -P "$PARALLEL" \
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: iperf TCP test (${stream_count} streams)" >> "$log"
+    $iperf_cmd -c "$ip" -p "$iperf_port" -t "$test_duration" -P "$stream_count" \
         --bind-dev "$iface" 2>&1 | tee -a "$log"
 }
 
@@ -200,7 +200,7 @@ run_iperf3_udp() {
     local log="$3"
     echo "" >> "$log"
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: iperf UDP test" >> "$log"
-    iperf3 -c "$ip" -p "$IPERF_PORT" -u -b 1G -t "$DURATION" \
+    iperf3 -c "$ip" -p "$iperf_port" -u -b 1G -t "$test_duration" \
         --bind-dev "$iface" 2>&1 | tee -a "$log"
 }
 
@@ -212,7 +212,7 @@ run_iperf3_reverse() {
     local log="$3"
     echo "" >> "$log"
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: iperf TCP reverse test" >> "$log"
-    $IPERF_CMD -c "$ip" -p "$IPERF_PORT" -t "$DURATION" -P "$PARALLEL" \
+    $iperf_cmd -c "$ip" -p "$iperf_port" -t "$test_duration" -P "$stream_count" \
         -R --bind-dev "$iface" 2>&1 | tee -a "$log"
 }
 
@@ -224,15 +224,15 @@ run_tests() {
     local iface="$2"
     local label="$3"
     local failed=0
-    local log="$LOG_DIR/${label}_$(date +%Y%m%d_%H%M%S).log"
+    local log="$log_dir/${label}_$(date +%Y%m%d_%H%M%S).log"
 
     hdr "Test: $label | Interface: $iface | Server: $ip"
     {
         echo "Server: $ip"
         echo "Local Interface: $iface"
         echo "Date: $(date '+%Y-%m-%d %H:%M:%S')"
-        echo "Test Duration: ${DURATION}s"
-        echo "Parallel Streams: $PARALLEL"
+        echo "Test Duration: ${test_duration}s"
+        echo "Parallel Streams: $stream_count"
     } | tee "$log"
 
     run_ping "$ip" "$iface" "$log" || failed=1
@@ -250,19 +250,19 @@ run_tests() {
 # ------------------------------------------------------------------------------
 
 main() {
-    mkdir -p "$LOG_DIR"
+    mkdir -p "$log_dir"
 
     hdr "iperf3 LAN Performance Test"
 
     select_lan_interface || exit 1
-    IFACE="$lan_iface_answer"
-    ok "Interface selected: $IFACE"
+    selected_iface="$lan_iface_answer"
+    ok "Interface selected: $selected_iface"
 
     echo ""
     echo "Enter target server IPs. Empty line to finish:"
     echo ""
 
-    declare -a TARGET_IPS
+    declare -a target_ips=()
 
     while true; do
         read -rp " Server IP: " t_ip
@@ -273,50 +273,50 @@ main() {
             continue
         fi
 
-        TARGET_IPS+=("$t_ip")
+        target_ips+=("$t_ip")
         ok "Added: $t_ip"
     done
 
-    if [[ ${#TARGET_IPS[@]} -eq 0 ]]; then
+    if [[ ${#target_ips[@]} -eq 0 ]]; then
         die "no server entered"
     fi
 
     echo ""
-    read -rp "Test duration in seconds [${DURATION}]: " dur_input
+    read -rp "Test duration in seconds [${test_duration}]: " dur_input
     if [[ "$dur_input" =~ $UH_UINT ]]; then
         if [ "${#dur_input}" -gt 3 ] || [ "$dur_input" -gt 300 ]; then
             info "duration capped at 300s -fixed"
-            DURATION=300
+            test_duration=300
         elif [ "$dur_input" -lt 5 ]; then
             info "duration raised to 5s -fixed"
-            DURATION=5
+            test_duration=5
         else
-            DURATION="$dur_input"
+            test_duration="$dur_input"
         fi
     fi
 
-    read -rp "Parallel TCP streams [${PARALLEL}]: " par_input
+    read -rp "Parallel TCP streams [${stream_count}]: " par_input
     if [[ "$par_input" =~ $UH_UINT ]]; then
         if [ "${#par_input}" -gt 2 ] || [ "$par_input" -gt 64 ]; then
             info "streams capped at 64 -fixed"
-            PARALLEL=64
+            stream_count=64
         elif [ "$par_input" -lt 1 ]; then
             info "streams raised to 1 -fixed"
-            PARALLEL=1
+            stream_count=1
         else
-            PARALLEL="$par_input"
+            stream_count="$par_input"
         fi
     fi
 
     local failed=0
-    for ip in "${TARGET_IPS[@]}"; do
+    for ip in "${target_ips[@]}"; do
         local label
         label="$(sanitize_label "$ip")"
 
         echo ""
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: checking connectivity to $ip..."
-        if ! ping -I "$IFACE" -c 2 -W 2 "$ip" &>/dev/null; then
-            warn "no ping: $ip via $IFACE -alert"
+        if ! ping -I "$selected_iface" -c 2 -W 2 "$ip" &>/dev/null; then
+            warn "no ping: $ip via $selected_iface -alert"
             failed=1
             continue
         fi
@@ -324,19 +324,19 @@ main() {
 
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Checking iperf on $ip..."
 
-        if ! detect_iperf "$ip" "$IFACE"; then
+        if ! detect_iperf "$ip" "$selected_iface"; then
             failed=1
             continue
         fi
 
-        ok "Using $IPERF_CMD on port $IPERF_PORT"
+        ok "Using $iperf_cmd on port $iperf_port"
 
-        run_tests "$ip" "$IFACE" "$label" || failed=1
+        run_tests "$ip" "$selected_iface" "$label" || failed=1
     done
 
     hdr "Tests finished"
-    info "Logs saved to: $LOG_DIR/"
-    ls -lh "$LOG_DIR/"
+    info "Logs saved to: $log_dir/"
+    ls -lh "$log_dir/"
     [ "$failed" -eq 0 ] || die "one or more tests failed"
 }
 

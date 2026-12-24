@@ -263,6 +263,8 @@ prepare_dependencies() {
             dependency_packages+=(xclip)
         fi
     fi
+    # ssh asks for the SFTP password through this window
+    command -v ssh-askpass >/dev/null || dependency_packages+=(ssh-askpass)
     for dep_pkg in "${dependency_packages[@]}"; do
         if ! dpkg-query -W -f='${Status}' "$dep_pkg" 2>/dev/null \
             | grep -qx 'install ok installed'; then

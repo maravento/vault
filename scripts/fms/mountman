@@ -40,6 +40,13 @@ if ! command -v zenity &>/dev/null; then
     exit 1
 fi
 
+for dep_pkg in coreutils grep mount sed util-linux; do
+    if [[ "$(dpkg-query -W -f='${Status}' "$dep_pkg" 2>/dev/null)" != *"ok installed"* ]]; then
+        zenity --error --title="Mount Manager" --text="Package $dep_pkg is missing. Install $dep_pkg." || true
+        exit 1
+    fi
+done
+
 # ------------------------------------------------------------------------------
 # FUNCTIONS
 # ------------------------------------------------------------------------------
@@ -122,7 +129,7 @@ if [[ "$action" == "Unmount" ]]; then
 
         # Accept common real FS types and network FS
         case "$fs_type" in
-            cifs|smbfs|fuse*|fuseblk|ext4|xfs|btrfs|ntfs|vfat|iso9660)
+            cifs|smbfs|fuse*|ext4|xfs|btrfs|ntfs|vfat|iso9660)
                 mount_map+=("$mount_point" "$mount_src" "$fs_type")
                 ;;
             *)

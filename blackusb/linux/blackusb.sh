@@ -147,6 +147,7 @@ commands_list=(
 )
 
 # ADVANCED CONFIG
+# Log file, rotation, udev rule and the commands that the rule runs
 
 # Logging, you possibly don't want to turn it off
 log_enabled='yes'
@@ -243,11 +244,11 @@ read_values() {
 }
 
 show_values() {
-    for ((i = 0; i < "${#vendors[@]}"; i++)); do
-        show_usbs=" $i"
-        [[ -z ${products_name[$i]} ]] || show_usbs="${show_usbs} Name=${products_name[$i]//\?/ },"
-        show_usbs="${show_usbs} Vendor=${vendors[$i]}, Product=${products[$i]}"
-        [[ -z ${serials[$i]} ]] || show_usbs="${show_usbs}, Serial=${serials[$i]}"
+    for ((device_index = 0; device_index < "${#vendors[@]}"; device_index++)); do
+        show_usbs=" $device_index"
+        [[ -z ${products_name[$device_index]} ]] || show_usbs="${show_usbs} Name=${products_name[$device_index]//\?/ },"
+        show_usbs="${show_usbs} Vendor=${vendors[$device_index]}, Product=${products[$device_index]}"
+        [[ -z ${serials[$device_index]} ]] || show_usbs="${show_usbs}, Serial=${serials[$device_index]}"
         echo "$show_usbs"
     done
 }
@@ -306,16 +307,16 @@ gen_whitelist() {
         rulevar="${rulevar/%$'\n'/}"
     fi
 
-    for ((i = 0; i < "${#vendors[@]}"; i++)); do
-        string="SUBSYSTEM==\"usb\", ATTR{idVendor}==\"${vendors[$i]}\", ATTR{idProduct}==\"${products[$i]}\""
-        [[ -z ${serials[$i]} ]] || string="${string}, ATTR{serial}==\"${serials[$i]}\""
+    for ((device_index = 0; device_index < "${#vendors[@]}"; device_index++)); do
+        string="SUBSYSTEM==\"usb\", ATTR{idVendor}==\"${vendors[$device_index]}\", ATTR{idProduct}==\"${products[$device_index]}\""
+        [[ -z ${serials[$device_index]} ]] || string="${string}, ATTR{serial}==\"${serials[$device_index]}\""
         string="${string}, ENV{ACTION}==\"add\", RUN+=\""$trigger_cmd_allow"\", GOTO=\"end\""
 
         if [[ !("$rulevar" =~ .*"$string".*) ]]; then
-            if [[ -z ${products_name[$i]} ]]; then
+            if [[ -z ${products_name[$device_index]} ]]; then
                 rulevar+="\n${string}\n"
             else
-                rulevar+="\n#${products_name[$i]}"
+                rulevar+="\n#${products_name[$device_index]}"
                 rulevar+="\n${string}\n"
             fi
             ((count++))
@@ -373,13 +374,13 @@ trigger() {
     rulevar="$(<"$rule_file")"
     newdevice=""
 
-    for ((i = 0; i < "${#vendors[@]}"; i++)); do
-        string="SUBSYSTEM==\"usb\", ATTR{idVendor}==\"${vendors[$i]}\", ATTR{idProduct}==\"${products[$i]}\""
-        [[ -z ${serials[$i]} ]] || string="${string}, ATTR{serial}==\"${serials[$i]}\""
+    for ((device_index = 0; device_index < "${#vendors[@]}"; device_index++)); do
+        string="SUBSYSTEM==\"usb\", ATTR{idVendor}==\"${vendors[$device_index]}\", ATTR{idProduct}==\"${products[$device_index]}\""
+        [[ -z ${serials[$device_index]} ]] || string="${string}, ATTR{serial}==\"${serials[$device_index]}\""
         match="${string}, ENV{ACTION}==\"add\""
 
         if [[ !("$rulevar" =~ .*"$match".*) ]]; then
-            [[ -z ${products_name[$i]} ]] || string+=", Name=${products_name[$i]}"
+            [[ -z ${products_name[$device_index]} ]] || string+=", Name=${products_name[$device_index]}"
             newdevice+="${newdevice:+; }${string}"
         fi
     done
@@ -403,8 +404,8 @@ trigger() {
             trigger_msg="$log_time WARNING: unknown device blocked: $newdevice -alert"
         fi
         [[ $log_enabled = 'yes' ]] && (printf '%s\n' "$trigger_msg" >>"$log_file" && printf '%s\n' "$trigger_msg" | systemd-cat --priority=7)
-        for i in "${commands_list[@]}"; do
-            "$i"
+        for command_item in "${commands_list[@]}"; do
+            "$command_item"
         done
     fi
 }

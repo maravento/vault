@@ -38,7 +38,10 @@ command -v awk >/dev/null 2>&1 || { echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: aw
 
 # prevent overlapping runs
 script_lock="/var/lock/$(basename "$0" .sh).lock"
-exec 200>"$script_lock"
+if ! { exec 200>"$script_lock"; }; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot open $(basename "$script_lock") -abort" >&2
+    exit 1
+fi
 if ! flock -n 200; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: script $(basename "$0") is already running -abort" >&2
     exit 1
@@ -169,8 +172,8 @@ mapfile -t symbols < <(echo "$top5" | jq -r '.[].symbol' | awk '{print toupper($
 
 # Build associative array for symbols (optional)
 declare -A sym_map
-for i in "${!ids[@]}"; do
-    sym_map["${ids[$i]}"]="${symbols[$i]}"
+for coin_index in "${!ids[@]}"; do
+    sym_map["${ids[$coin_index]}"]="${symbols[$coin_index]}"
 done
 
 # Get prices
@@ -188,16 +191,16 @@ if [ "$prices_http_code" != "200" ]; then
 fi
 
 # Out
-PRICE=""
+price_list=""
 for id in "${ids[@]}"; do
     price=$(echo "$prices" | jq -r --arg id "$id" '.[$id].usd')
     [[ -z "$price" || "$price" == "null" ]] && price="N/A"
-    PRICE+="${sym_map[$id]}: \$${price}\n"
+    price_list+="${sym_map[$id]}: \$${price}\n"
 done
 
 # Notify
-echo -e "$PRICE"
-notify_send_self -i checkbox "Crypto Prices" "$PRICE"
+echo -e "$price_list"
+notify_send_self -i checkbox "Crypto Prices" "$price_list"
 
 # ------------------------------------------------------------------------------
 # END

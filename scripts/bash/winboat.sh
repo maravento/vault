@@ -172,7 +172,7 @@ retry_cmd() {
 
 # dependencies
 net_checked=0
-for dep in wget curl util-linux iproute2 libc-bin coreutils grep; do
+for dep in wget curl util-linux procps iproute2 libc-bin coreutils findutils grep; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         if [ "$net_checked" -eq 0 ]; then
             if ! command -v ip >/dev/null 2>&1; then
@@ -258,7 +258,7 @@ install_winboat() {
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Ubuntu repository version removed"
     fi
 
-    # Install FreeRDP from Flatpak (fixes bugs present in Ubuntu 24.04 repository version)
+    # Install FreeRDP from Flatpak
     if ! flatpak list 2>/dev/null | grep -q "com.freerdp.FreeRDP"; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Installing Flatpak if not present..."
         if ! retry_cmd "update package lists" apt-get update; then

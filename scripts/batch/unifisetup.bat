@@ -851,8 +851,13 @@ if %detect_network% equ 1 (
     REM Force remove folder after uninstallation
     timeout /t 3 /nobreak >nul
     call :force_remove_folder "%UserProfile%\Ubiquiti UniFi"
-    echo OK
-    call :log "INFO: Network Controller removal complete"
+    if not exist "%UserProfile%\Ubiquiti UniFi\" (
+        sc query "UniFi" >nul 2>&1
+        if errorlevel 1 (
+            echo OK
+            call :log "INFO: Network Controller removal complete"
+        )
+    )
 )
 
 if %detect_java% equ 1 (
@@ -874,8 +879,10 @@ if %detect_java% equ 1 (
     echo Uninstalling Java MSI: !latest_msi!
     call :log "INFO: Uninstalling JRE MSI: !latest_msi!"
     start /wait msiexec /x "!latest_msi!" /quiet
-    echo OK
-    call :log "INFO: JRE uninstalled"
+    if not exist "%ProgramFiles%\Temurin\bin\java.exe" (
+        echo OK
+        call :log "INFO: JRE uninstalled"
+    )
 )
 
 :cleanup_folders
@@ -892,6 +899,29 @@ if exist "%UserProfile%\AppData\Local\Programs\" (
         rd "%UserProfile%\AppData\Local\Programs" >nul 2>&1
     )
 )
+
+set "leftover="
+if exist "%ProgramFiles%\Temurin\bin\java.exe" (
+    echo.
+    echo Java JRE is still installed.
+    echo Reboot. If it is still listed in Windows Settings, uninstall it there.
+    call :log "ERROR: Java JRE was not removed -abort"
+    set "leftover=1"
+)
+if exist "%UserProfile%\Ubiquiti UniFi\" (
+    echo.
+    echo Folder not removed: !UserProfile!\Ubiquiti UniFi
+    call :log "ERROR: UniFi folder was not removed -abort"
+    set "leftover=1"
+)
+sc query "UniFi" >nul 2>&1
+if !errorlevel! equ 0 (
+    echo.
+    echo UniFi service is still installed.
+    call :log "ERROR: UniFi service was not removed -abort"
+    set "leftover=1"
+)
+if defined leftover exit /b 1
 
 echo OK
 call :log "INFO: Folder cleanup complete"

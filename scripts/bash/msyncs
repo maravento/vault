@@ -73,7 +73,7 @@ case "${1:-}" in
 esac
 
 # check dependencies
-dependencies=("zenity" "libatk-adaptor" "libgail-common" "libgtk2.0-0" "coreutils" "grep" "psmisc" "util-linux")
+dependencies=("zenity" "libatk-adaptor" "libgail-common" "libgtk2.0-0" "coreutils" "grep" "sed" "psmisc" "sysvinit-utils" "util-linux")
 for dep in "${dependencies[@]}"; do
   if [[ "$dep" == "libgtk2.0-0" ]]; then
     # Check for both libgtk2.0-0 and libgtk2.0-0t64
@@ -187,16 +187,16 @@ start() {
 # Start MEGAsync
 frun() {
     if [ -f "$status_file" ]; then
-        if [ "$(cat "$status_file")" == "1" ]; then
+        if [ "$(cat "$status_file")" == "1" ] && compgen -G "$real_home/$mega_dir/*/" >/dev/null; then
             echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: launching MEGAsync instances..."
             killall megasync 2> /dev/null # Close open megasync instances
             # --uninstall removes the autostart entry; restore it
             [ -f "$real_home/.config/autostart/msyncs.desktop" ] || generate_desktop_entry
 
             # Launch each instance in its corresponding folder
-            for d in "$real_home/$mega_dir"/*/ ; do
-                echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: launching $(basename "$d")"
-                (exec 200>&-; export HOME="$d"; nohup megasync >/dev/null 2>&1 &)
+            for instance_dir in "$real_home/$mega_dir"/*/ ; do
+                echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: launching $(basename "$instance_dir")"
+                (exec 200>&-; export HOME="$instance_dir"; nohup megasync >/dev/null 2>&1 &)
             done
             echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: msyncs done"
             exit 0
@@ -237,10 +237,10 @@ frun() {
 
     mkdir -p "$real_home/$mega_dir"
 
-    for (( i=1; i<=inst_num; i++ )); do
+    for (( instance_index=1; instance_index<=inst_num; instance_index++ )); do
         instance_name=""
         while [[ -z "$instance_name" ]]; do
-            instance_name=$(zenity --entry --text="Insert the name for instance $i/$inst_num") || { echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: setup cancelled"; echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: msyncs done"; exit 0; }
+            instance_name=$(zenity --entry --text="Insert the name for instance $instance_index/$inst_num") || { echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: setup cancelled"; echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: msyncs done"; exit 0; }
             if [[ -z "$instance_name" ]]; then
                 zenity --error --text="Instance name cannot be empty."
             elif [[ "$instance_name" == */* || "$instance_name" == . || "$instance_name" == .. ]]; then
@@ -251,7 +251,7 @@ frun() {
                 instance_name=""
             fi
         done
-        instance_array[$i]="$instance_name"
+        instance_array[$instance_index]="$instance_name"
         mkdir -p "$real_home/$mega_dir/$instance_name"
     done
 
@@ -259,11 +259,11 @@ frun() {
     export GTK_MODULES="gail:atk-bridge"
     export QT_QPA_PLATFORMTHEME="gtk2"
 
-    for (( i=1; i<=inst_num; i++ )); do
-        (exec 200>&-; export HOME="$real_home/$mega_dir/${instance_array[$i]}"; nohup megasync >/dev/null 2>&1 &)
+    for (( instance_index=1; instance_index<=inst_num; instance_index++ )); do
+        (exec 200>&-; export HOME="$real_home/$mega_dir/${instance_array[$instance_index]}"; nohup megasync >/dev/null 2>&1 &)
         sleep 2
         zenity --warning --width=400 \
-            --text=" INSTANCE $(escape_markup "${instance_array[$i]}") ($i/$inst_num) \n\n--------------------------------\nDO NOT CLICK OK UNTIL YOU HAVE\nFINISHED CONFIGURING THIS ACCOUNT\nOR IT WILL BE CLOSED AND LOST\n--------------------------------\n\nLog in to your MEGA account\nComplete the configuration\nClose MEGAsync\nTHEN click OK to continue"
+            --text=" INSTANCE $(escape_markup "${instance_array[$instance_index]}") ($instance_index/$inst_num) \n\n--------------------------------\nDO NOT CLICK OK UNTIL YOU HAVE\nFINISHED CONFIGURING THIS ACCOUNT\nOR IT WILL BE CLOSED AND LOST\n--------------------------------\n\nLog in to your MEGA account\nComplete the configuration\nClose MEGAsync\nTHEN click OK to continue"
         killall megasync 2>/dev/null
         sleep 1
     done

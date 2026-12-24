@@ -185,14 +185,14 @@ if [ "${#existing_configs[@]}" -gt 0 ]; then
 fi
 
 # check dependencies
-pkgs=(bsdutils util-linux unzip apache2 apache2-bin apache2-data apache2-doc apache2-utils libapache2-mod-php php php-soap php-xml curl procps cron iproute2 libc-bin coreutils grep sed)
+pkgs=(bsdutils util-linux unzip apache2 apache2-bin apache2-data apache2-doc apache2-utils libapache2-mod-php php php-soap php-xml curl procps cron iproute2 libc-bin coreutils diffutils passwd grep sed)
 missing=()
-for p in "${pkgs[@]}"; do
-    [[ "$(dpkg-query -W -f='${Status}' "$p" 2>/dev/null)" == *"ok installed"* ]] || missing+=("$p")
+for dep_pkg in "${pkgs[@]}"; do
+    [[ "$(dpkg-query -W -f='${Status}' "$dep_pkg" 2>/dev/null)" == *"ok installed"* ]] || missing+=("$dep_pkg")
 done
 unavailable=()
-for p in "${missing[@]}"; do
-    apt-cache show "$p" &>/dev/null || unavailable+=("$p")
+for dep_pkg in "${missing[@]}"; do
+    apt-cache show "$dep_pkg" &>/dev/null || unavailable+=("$dep_pkg")
 done
 if [ "${#unavailable[@]}" -gt 0 ]; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] not in APT: ${unavailable[*]}" >&2
@@ -403,7 +403,7 @@ chmod +x /etc/init.d/phpvbox_port.sh
 
 # Add the task to /etc/cron.d (single file per project)
 cron_tmp=$(mktemp)
-printf '%s\n' "*/30 * * * * root /etc/init.d/phpvbox_port.sh" > "$cron_tmp"
+printf '%s\n' "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "*/30 * * * * root /etc/init.d/phpvbox_port.sh" > "$cron_tmp"
 install -m 644 -o root -g root "$cron_tmp" /etc/cron.d/phpvbox
 rm -f "$cron_tmp"
 if ! service cron restart; then

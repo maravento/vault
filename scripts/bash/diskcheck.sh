@@ -202,9 +202,9 @@ fi
 # LOGROTATE
 # ------------------------------------------------------------------------------
 
-LOGROTATE_CONF=/etc/logrotate.d/diskcheck
-if [ ! -f "$LOGROTATE_CONF" ]; then
-    cat > "$LOGROTATE_CONF" << 'EOF'
+logrotate_conf=/etc/logrotate.d/diskcheck
+if [ ! -f "$logrotate_conf" ]; then
+    cat > "$logrotate_conf" << 'EOF'
 /var/log/diskcheck.log {
     weekly
     rotate 7
@@ -216,10 +216,10 @@ if [ ! -f "$LOGROTATE_CONF" ]; then
 }
 EOF
     logrotate_ok=$?
-    chmod 644 "$LOGROTATE_CONF" || logrotate_ok=1
-    chown root:root "$LOGROTATE_CONF" || logrotate_ok=1
+    chmod 644 "$logrotate_conf" || logrotate_ok=1
+    chown root:root "$logrotate_conf" || logrotate_ok=1
     if [ "$logrotate_ok" -eq 0 ]; then
-        log "INFO: logrotate config created: $(basename "$LOGROTATE_CONF")"
+        log "INFO: logrotate config created: $(basename "$logrotate_conf")"
     else
         log "WARNING: cannot create logrotate config -alert"
     fi
@@ -294,8 +294,8 @@ UH_UINT='^(0|[1-9][0-9]*)$'
 degrees=50
 
 # option 1 (ssd sata and nvme)
-INXI_OUTPUT=$(inxi -xD -c0)
-TEMP_OUTPUT=$(printf '%s\n' "$INXI_OUTPUT" | awk -v max="$degrees" '
+inxi_output=$(inxi -xD -c0)
+temp_output=$(printf '%s\n' "$inxi_output" | awk -v max="$degrees" '
     # with root, inxi may wrap temp: onto the line after its /dev/ name
     {
         for (i=1; i<=NF; i++) {
@@ -308,13 +308,13 @@ TEMP_OUTPUT=$(printf '%s\n' "$INXI_OUTPUT" | awk -v max="$degrees" '
         }
     }
 ')
-if [ -n "$TEMP_OUTPUT" ]; then
-    notify_alert "$TEMP_OUTPUT" "checkbox"
+if [ -n "$temp_output" ]; then
+    notify_alert "$temp_output" "checkbox"
 fi
 
 # option 2 (failover for some ssd sata and hdd: each disk inxi reports no temperature for)
 # USB disks are left out: card readers and USB bridges have no sensor
-inxi_temp_disks=$(printf '%s\n' "$INXI_OUTPUT" | awk '
+inxi_temp_disks=$(printf '%s\n' "$inxi_output" | awk '
     { for (i=1; i<=NF; i++) { if ($i ~ /^\/dev\//) dev = substr($i, 6); if ($i == "temp:") print dev } }
 ')
 no_temp_disks=$(lsblk -dno NAME,TYPE,TRAN | awk '$2=="disk" && $3!="usb" {print $1}' | grep -vxF -f <(printf '%s\n' "$inxi_temp_disks"))
@@ -342,19 +342,19 @@ fi
 log "INFO: Check Disk SMART Health. Wait..."
 
 # Alert thresholds
-REALLOCATED_THRESHOLD=10 # reallocated sectors (sign of bad sectors)
-PENDING_THRESHOLD=5 # sectors pending reallocation
-UNCORRECTABLE_THRESHOLD=1 # uncorrectable errors (critical from the first one)
+reallocated_threshold=10 # reallocated sectors (sign of bad sectors)
+pending_threshold=5 # sectors pending reallocation
+uncorrectable_threshold=1 # uncorrectable errors (critical from the first one)
 
 # Detect all disks in the system (HDD, SSD, NVMe)
-DISKS=$(lsblk -dno NAME,TYPE | awk '$2=="disk" {print "/dev/"$1}')
+disk_devices=$(lsblk -dno NAME,TYPE | awk '$2=="disk" {print "/dev/"$1}')
 
-if [ -z "$DISKS" ]; then
+if [ -z "$disk_devices" ]; then
     log "INFO: no disks found -skip"
 else
-    for DISK in $DISKS; do
+    for DISK in $disk_devices; do
         log "INFO: Checking $DISK"
-        DISK_ALERTS=0
+        disk_alerts=0
 
         if ! smartctl -i "$DISK" &>/dev/null; then
             log "INFO: ${DISK##*/}: SMART unavailable or unsupported -skip"
@@ -364,60 +364,60 @@ else
         # bit 3 of the exit code means the disk is failing, on ATA, SAS and NVMe
         smart_health=$(smartctl -H "$DISK" 2>/dev/null)
         smart_rc=$?
-        SMART_STATUS=$(awk '/overall-health|SMART Health Status/ {print $NF}' <<< "$smart_health")
+        smart_status=$(awk '/overall-health|SMART Health Status/ {print $NF}' <<< "$smart_health")
         if (( smart_rc & 8 )); then
             notify_alert "$DISK: SMART status FAILED. Replace immediately." "drive-harddisk" "${DISK##*/}: SMART failed; replace immediately"
-            DISK_ALERTS=$((DISK_ALERTS + 1))
+            disk_alerts=$((disk_alerts + 1))
         fi
         smart_ok=""
-        if [ "$SMART_STATUS" = "PASSED" ] || [ "$SMART_STATUS" = "OK" ]; then
+        if [ "$smart_status" = "PASSED" ] || [ "$smart_status" = "OK" ]; then
             smart_ok=", SMART OK"
         elif ! (( smart_rc & 8 )); then
             log "WARNING: ${DISK##*/}: cannot read SMART health -alert"
-            DISK_ALERTS=$((DISK_ALERTS + 1))
+            disk_alerts=$((disk_alerts + 1))
         fi
 
         # NVMe: uses its own attributes
         if echo "$DISK" | grep -q "nvme"; then
-            CRITICAL=$(smartctl -A "$DISK" 2>/dev/null | awk -F: '/Critical Warning/{gsub(/ /,"",$2);print $2}')
-            if [ -n "$CRITICAL" ] && [ "$CRITICAL" != "0x00" ] && [ "$CRITICAL" != "0" ]; then
-                notify_alert "$DISK (NVMe): Critical warning detected ($CRITICAL). Check disk immediately." "drive-harddisk" "${DISK##*/}: NVMe critical warning=$CRITICAL" "check disk immediately"
-                DISK_ALERTS=$((DISK_ALERTS + 1))
+            critical_warning=$(smartctl -A "$DISK" 2>/dev/null | awk -F: '/Critical Warning/{gsub(/ /,"",$2);print $2}')
+            if [ -n "$critical_warning" ] && [ "$critical_warning" != "0x00" ] && [ "$critical_warning" != "0" ]; then
+                notify_alert "$DISK (NVMe): Critical warning detected ($critical_warning). Check disk immediately." "drive-harddisk" "${DISK##*/}: NVMe critical warning=$critical_warning" "check disk immediately"
+                disk_alerts=$((disk_alerts + 1))
             fi
-            WEAR=$(smartctl -A "$DISK" 2>/dev/null | awk -F: '/Percentage Used/{gsub(/[ %]/,"",$2);print $2}')
-            if [ -n "$WEAR" ] && [ "$WEAR" -ge 90 ] 2>/dev/null; then
-                notify_alert "$DISK (NVMe): Wear level at ${WEAR}%. Plan replacement soon." "drive-harddisk" "${DISK##*/}: wear=${WEAR}%" "plan replacement soon"
-                DISK_ALERTS=$((DISK_ALERTS + 1))
+            wear_percent=$(smartctl -A "$DISK" 2>/dev/null | awk -F: '/Percentage Used/{gsub(/[ %]/,"",$2);print $2}')
+            if [ -n "$wear_percent" ] && [ "$wear_percent" -ge 90 ] 2>/dev/null; then
+                notify_alert "$DISK (NVMe): Wear level at ${wear_percent}%. Plan replacement soon." "drive-harddisk" "${DISK##*/}: wear=${wear_percent}%" "plan replacement soon"
+                disk_alerts=$((disk_alerts + 1))
             fi
-            [ "$DISK_ALERTS" -eq 0 ] && log "INFO: ${DISK##*/}: OK"
+            [ "$disk_alerts" -eq 0 ] && log "INFO: ${DISK##*/}: OK"
             continue
         fi
 
         # HDD / SSD SATA: classic SMART attributes
-        SMART_ATTRS=$(smartctl -A "$DISK" 2>/dev/null)
-        REALLOCATED=$(echo "$SMART_ATTRS" | awk '/Reallocated_Sector_Ct/ {print $10}')
-        PENDING=$(echo "$SMART_ATTRS" | awk '/Current_Pending_Sector/ {print $10}')
-        UNCORRECTABLE=$(echo "$SMART_ATTRS" | awk '/Offline_Uncorrectable/ {print $10}')
-        POWER_HOURS=$(echo "$SMART_ATTRS" | awk '/Power_On_Hours/ {print $10}')
+        smart_attrs=$(smartctl -A "$DISK" 2>/dev/null)
+        reallocated_sectors=$(echo "$smart_attrs" | awk '/Reallocated_Sector_Ct/ {print $10}')
+        pending_sectors=$(echo "$smart_attrs" | awk '/Current_Pending_Sector/ {print $10}')
+        uncorrectable_errors=$(echo "$smart_attrs" | awk '/Offline_Uncorrectable/ {print $10}')
+        power_hours=$(echo "$smart_attrs" | awk '$1 == 9 && /Power_On/ {print $10 + 0}')
 
-        if [ -n "$REALLOCATED" ] && [ "$REALLOCATED" -ge "$REALLOCATED_THRESHOLD" ] 2>/dev/null; then
-            notify_alert "$DISK: $REALLOCATED reallocated sectors detected. Disk degrading -- plan replacement." "drive-harddisk" "${DISK##*/}: reallocated sectors=$REALLOCATED" "disk degrading; plan replacement"
-            DISK_ALERTS=$((DISK_ALERTS + 1))
+        if [ -n "$reallocated_sectors" ] && [ "$reallocated_sectors" -ge "$reallocated_threshold" ] 2>/dev/null; then
+            notify_alert "$DISK: $reallocated_sectors reallocated sectors detected. Disk degrading -- plan replacement." "drive-harddisk" "${DISK##*/}: reallocated sectors=$reallocated_sectors" "disk degrading; plan replacement"
+            disk_alerts=$((disk_alerts + 1))
         fi
-        if [ -n "$PENDING" ] && [ "$PENDING" -ge "$PENDING_THRESHOLD" ] 2>/dev/null; then
-            notify_alert "$DISK: $PENDING pending sectors. Possible imminent failure." "drive-harddisk" "${DISK##*/}: pending sectors=$PENDING" "possible imminent failure"
-            DISK_ALERTS=$((DISK_ALERTS + 1))
+        if [ -n "$pending_sectors" ] && [ "$pending_sectors" -ge "$pending_threshold" ] 2>/dev/null; then
+            notify_alert "$DISK: $pending_sectors pending sectors. Possible imminent failure." "drive-harddisk" "${DISK##*/}: pending sectors=$pending_sectors" "possible imminent failure"
+            disk_alerts=$((disk_alerts + 1))
         fi
-        if [ -n "$UNCORRECTABLE" ] && [ "$UNCORRECTABLE" -ge "$UNCORRECTABLE_THRESHOLD" ] 2>/dev/null; then
-            notify_alert "$DISK: $UNCORRECTABLE uncorrectable errors. Replace disk immediately." "drive-harddisk" "${DISK##*/}: uncorrectable errors=$UNCORRECTABLE" "replace disk immediately"
-            DISK_ALERTS=$((DISK_ALERTS + 1))
+        if [ -n "$uncorrectable_errors" ] && [ "$uncorrectable_errors" -ge "$uncorrectable_threshold" ] 2>/dev/null; then
+            notify_alert "$DISK: $uncorrectable_errors uncorrectable errors. Replace disk immediately." "drive-harddisk" "${DISK##*/}: uncorrectable errors=$uncorrectable_errors" "replace disk immediately"
+            disk_alerts=$((disk_alerts + 1))
         fi
-        if [ -n "$POWER_HOURS" ] && [ "$POWER_HOURS" -ge 40000 ] 2>/dev/null; then
-            notify_alert "$DISK: ${POWER_HOURS}h of use. Consider replacement as preventive measure." "drive-harddisk" "${DISK##*/}: hours of use=$POWER_HOURS${smart_ok}" "consider preventive replacement"
-            DISK_ALERTS=$((DISK_ALERTS + 1))
+        if [ -n "$power_hours" ] && [ "$power_hours" -ge 40000 ] 2>/dev/null; then
+            notify_alert "$DISK: ${power_hours}h of use. Consider replacement as preventive measure." "drive-harddisk" "${DISK##*/}: hours of use=$power_hours${smart_ok}" "consider preventive replacement"
+            disk_alerts=$((disk_alerts + 1))
         fi
 
-        [ "$DISK_ALERTS" -eq 0 ] && log "INFO: ${DISK##*/}: OK"
+        [ "$disk_alerts" -eq 0 ] && log "INFO: ${DISK##*/}: OK"
     done
 fi
 

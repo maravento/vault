@@ -830,7 +830,10 @@ case "$ACTION" in
     --start)
         # prevent overlapping runs
         script_lock="/var/lock/$(basename "$0" .sh).lock"
-        exec 200>"$script_lock"
+        if ! { exec 200>"$script_lock"; }; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot open $(basename "$script_lock") -abort" >&2
+            exit 1
+        fi
         if ! flock -n 200; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: script $(basename "$0") is already running -abort" >&2
             exit 1
@@ -840,7 +843,10 @@ case "$ACTION" in
     --startall)
         # prevent overlapping runs
         script_lock="/var/lock/$(basename "$0" .sh).lock"
-        exec 200>"$script_lock"
+        if ! { exec 200>"$script_lock"; }; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot open $(basename "$script_lock") -abort" >&2
+            exit 1
+        fi
         if ! flock -n 200; then
             echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: script $(basename "$0") is already running -abort" >&2
             exit 1

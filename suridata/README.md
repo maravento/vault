@@ -80,9 +80,10 @@ suridata/                            # repository root
 ├── README.md                        # project documentation
 ├── surisetup.sh                     # installer, updater and uninstaller
 ├── data/                            # initial data templates
+│   ├── allowsuri.txt                # deployed to: /etc/suricata/acl/allowsuri.txt [0600 root:root]
+│   ├── blocksuri.txt                # deployed to: /etc/suricata/acl/blocksuri.txt [0600 root:root]
 │   ├── disable.conf                 # deployed to: /etc/suricata/data/disable.conf [0600 root:root]
-│   ├── drop.conf                    # deployed to: /etc/suricata/data/drop.conf [0600 root:root]
-│   └── suridata.txt                 # deployed to: /etc/suricata/acl/suridata.txt [0600 root:root]
+│   └── drop.conf                    # deployed to: /etc/suricata/data/drop.conf [0600 root:root]
 └── install/                         # scripts and EveBox templates
     ├── evebox.service               # deployed to: /etc/systemd/system/evebox.service [0644 root:root]
     ├── evebox.yaml                  # deployed to: /etc/evebox/evebox.yaml [0644 root:root]
@@ -107,7 +108,12 @@ etc/
 │   └── suridata                     # project log rotation [0644 root:root]
 └── suricata/                        # Suricata configuration directory, observed [0755 root:root]
     ├── acl/                         # project ACL directory [0700 root:root]
+    │   ├── allowsuri.txt            # administrator allow list [0600 root:root]
+    │   ├── blocksuri.txt            # blocked IP list [0600 root:root]
+    │   └── dns.txt                  # optional DNS allow list, added by the administrator [0600 root:root]
     ├── data/                        # project configuration directory [0700 root:root]
+    │   ├── disable.conf             # disabled rules [0600 root:root]
+    │   ├── drop.conf                # rules that block IPs [0600 root:root]
     │   └── suridata.env             # generated configuration [0640 root:root]
     └── suricata.yaml                # Suricata configuration, observed [0644 root:root]
 
@@ -156,7 +162,7 @@ sudo bash surisetup.sh --help   # or -h
 |---|---|---|
 | `sudo bash surisetup.sh --install` | Install taking one IPv4 interface automatically as the LAN, or select WAN/LAN when several are eligible. | Instala tomando automáticamente una interfaz IPv4 como la LAN o selecciona WAN/LAN cuando existen varias válidas. |
 | `sudo bash surisetup.sh --update` | Back up and refresh the installed project. | Respalda y actualiza el proyecto instalado. |
-| `sudo bash surisetup.sh --uninstall` | Remove the project after confirmation. | Elimina el proyecto después de confirmar. |
+| `sudo bash surisetup.sh --uninstall` | Remove the project and its data after two confirmations. | Elimina el proyecto y sus datos después de dos confirmaciones. |
 | `sudo bash surisetup.sh --status` | Inspect configuration, services, backups, blocklist, and firewall state. | Consulta configuración, servicios, respaldos, lista y estado del cortafuegos. |
 | `sudo bash surisetup.sh` | Open the menu; Enter selects Exit. | Abre el menú; Enter selecciona Exit. |
 | `sudo bash surisetup.sh --help` | Display accepted actions. | Muestra las acciones aceptadas. |
@@ -222,8 +228,8 @@ sudo env SURIDATA_WAN_IFACE=enp1s0 SURIDATA_LAN_IFACE=enp2s0 \
 |---|---|---|
 | Existing dependencies | Reuse installed Suricata and EveBox. The installed project is detected by `/etc/suricata/suridata.sh`, not by its packages or preserved data alone. Before installing packages, ask before changing existing project, Suricata or EveBox configurations and units. No cancels; Enter or Yes saves adjacent `.bak` copies and continues. | Reutiliza Suricata y EveBox instalados. Detecta el proyecto mediante `/etc/suricata/suridata.sh`, no por sus paquetes ni por los datos conservados. Antes de instalar paquetes, pregunta si autoriza cambiar configuraciones y unidades existentes del proyecto, Suricata o EveBox. No cancela; Enter o Sí guarda copias `.bak` junto a los originales y continúa. |
 | Install | Validate the LAN IPv4, and the WAN IPv4 when a WAN was selected, before installing packages. Generate `suridata.env`, deploy scripts, configure Suricata for IDS operation, install EveBox, and register cron and log rotation. Require both components and their services; abort on failure without a successful completion message. Run the initial rule update and blocklist refresh. | Valida IPv4 LAN y WAN antes de instalar paquetes. Genera `suridata.env`, despliega scripts y configura Suricata como IDS. Instala EveBox, cron y rotación. Exige ambos componentes y sus servicios; aborta ante fallos sin registrar un cierre exitoso. Ejecuta la actualización inicial de reglas y lista. |
-| Update | Require a successful backup. Replace scripts, EveBox configuration/unit, cron, and logrotate settings. Preserve existing `suridata.env`, `drop.conf`, `disable.conf`, and `suridata.txt`. Create missing data files. | Exige un respaldo correcto. Reemplaza scripts, configuración/unidad EveBox, cron y rotación. Conserva `suridata.env`, `drop.conf`, `disable.conf` y `suridata.txt` existentes. Crea datos ausentes. |
-| Uninstall | Confirm removal. Require a successful backup. Use the repository backup script if the installed one is missing; abort if the backup fails. Wait for processing, rule updates and cleanup to finish before removing project scripts, cron, rotation settings, state, and firewall entries. Ask separately about protected data, Suricata packages, and EveBox. | Confirma la eliminación. Exige un respaldo correcto. Usa el script de respaldo del repositorio si falta el instalado; aborta si el respaldo falla. Espera a que terminen el procesamiento, la actualización de reglas y la limpieza antes de eliminar scripts, cron, rotación, estado y reglas. Pregunta separadamente por datos, paquetes Suricata y EveBox. |
+| Update | Require a successful backup. Replace scripts, EveBox configuration/unit, cron, and logrotate settings. Preserve existing `suridata.env`, `drop.conf`, `disable.conf`, `blocksuri.txt`, and `allowsuri.txt`. Create missing data files. | Exige un respaldo correcto. Reemplaza scripts, configuración/unidad EveBox, cron y rotación. Conserva `suridata.env`, `drop.conf`, `disable.conf`, `blocksuri.txt` y `allowsuri.txt` existentes. Crea datos ausentes. |
+| Uninstall | Show a warning with everything that will be deleted, ask to proceed and then require typing `YES` in uppercase. Any other answer cancels the whole uninstall. Require a successful backup. Use the repository backup script if the installed one is missing; abort if the backup fails. Wait for processing, rule updates and cleanup to finish before removing project scripts, cron, rotation settings, state, and firewall entries. Ask separately about Suricata packages and EveBox. | Muestra una advertencia con todo lo que se eliminará, pide confirmar y luego exige escribir `YES` en mayúsculas. Cualquier otra respuesta cancela toda la desinstalación. Exige un respaldo correcto. Usa el script de respaldo del repositorio si falta el instalado; aborta si el respaldo falla. Espera a que terminen el procesamiento, la actualización de reglas y la limpieza antes de eliminar scripts, cron, rotación, estado y reglas. Pregunta por separado por los paquetes de Suricata y EveBox. |
 
 ### Configuration
 
@@ -255,6 +261,41 @@ sudo env SURIDATA_WAN_IFACE=enp1s0 SURIDATA_LAN_IFACE=enp2s0 \
 | `SERV_MASK` | Actual LAN netmask; used together with `SERV_SUBNET` for exclusions. | Máscara real LAN; utilizada junto con `SERV_SUBNET` para las exclusiones. |
 | `BACKUP_DIR` | Backup directory. It must be `/etc/bak/suridata`, exclusive to `suribk.sh`; any other value aborts the backup. | Directorio de respaldos. Debe ser `/etc/bak/suridata`, exclusivo de `suribk.sh`; cualquier otro valor aborta el respaldo. |
 
+#### Lists and rules
+
+`suridata.sh` reads the `.txt` lists in `/etc/suricata/acl` every five minutes. `ipset` only receives the resulting IPs from `blocksuri.txt`, and `iptables` blocks them.
+
+`suridata.sh` lee cada cinco minutos las listas `.txt` de `/etc/suricata/acl`. `ipset` solo recibe las IP resultantes de `blocksuri.txt`, e `iptables` las bloquea.
+
+| File | Description | Descripción |
+|---|---|---|
+| `blocksuri.txt` | Blocked IPs. `suridata.sh` fills it from the alerts; the administrator can remove or add IPs. | IP bloqueadas. `suridata.sh` la llena a partir de las alertas; el administrador puede quitar o agregar IP. |
+| `allowsuri.txt` | IPs that are never blocked. Only the administrator edits it. | IP que nunca se bloquean. Solo la edita el administrador. |
+| `dns.txt` | Optional. Public DNS servers that are never blocked. The administrator decides whether to download it. | Opcional. Servidores DNS públicos que nunca se bloquean. El administrador decide si la descarga. |
+| `drop.conf` | Rules whose alerts block an IP. The administrator edits it and `suricataupdate.sh` applies it. | Reglas cuyas alertas bloquean una IP. La edita el administrador y la aplica `suricataupdate.sh`. |
+| `disable.conf` | Rules that are turned off and raise no alerts. The administrator edits it and `suricataupdate.sh` applies it. | Reglas desactivadas, que no generan alertas. La edita el administrador y la aplica `suricataupdate.sh`. |
+
+#### False positives and exclusions
+
+Suridata can block legitimate IPs and DNS servers (false positives). By default it only excludes four things: the LAN, the WAN, `0.0.0.0` and loopback. It also skips DNS alerts, because their external IP is usually the DNS server; `ET DROP` and `ET TOR` signatures still block. This does not cover every case, for example DNS traffic that Suricata does not recognize as DNS. The rest is up to the administrator:
+
+Suridata puede bloquear IP y servidores DNS legítimos (falsos positivos). Por defecto solo excluye cuatro cosas: la LAN, la WAN, `0.0.0.0` y loopback. También omite las alertas DNS, porque su IP externa suele ser el servidor DNS; las firmas `ET DROP` y `ET TOR` sí bloquean. Esto no cubre todos los casos, por ejemplo el tráfico DNS que Suricata no reconoce como DNS. El resto lo decide el administrador:
+
+| To avoid blocking | Description | Descripción |
+|---|---|---|
+| Public DNS servers | Download `dns.txt` to `/etc/suricata/acl`. If `suridata.sh` finds it there, it excludes its IPs on the next run. To stop using it, delete the file. | Descarga `dns.txt` en `/etc/suricata/acl`. Si `suridata.sh` la encuentra ahí, excluye sus IP en la siguiente ejecución. Para dejar de usarla, borra el archivo. |
+| Public DNS servers, without a list | Use a local DNS server, such as Unbound, on this server and point the clients to it. Its own queries are not affected by the Suridata rules. | Usa un DNS local, como Unbound, en este servidor y dirige a él los clientes. Las reglas de Suridata no afectan a sus propias consultas. |
+| Any other IP | Add it to `/etc/suricata/acl/allowsuri.txt`, one IPv4 per line. | Agrégala en `/etc/suricata/acl/allowsuri.txt`, una IPv4 por línea. |
+
+```bash
+sudo wget -qO /etc/suricata/acl/dns.txt https://raw.githubusercontent.com/maravento/vault/master/acl/dns.txt
+sudo chmod 600 /etc/suricata/acl/dns.txt
+```
+
+> **⚠️ WARNING -- DNS allow list:** Suridata will not block any DNS server in this list, even when an alert points to it. A client that sets one of them manually can use it unless the firewall blocks it. If you only need a few, add them to `allowsuri.txt` instead.
+>
+> **⚠️ WARNING -- Lista de DNS permitidos:** Suridata no bloqueará ningún DNS de esta lista, aunque una alerta lo señale. Un cliente que configure uno manualmente podrá usarlo, salvo que el cortafuegos lo bloquee. Si solo necesitas algunos, agrégalos en `allowsuri.txt`.
+
 ### Alert processing and blocking
 
 | Stage | Description | Descripción |
@@ -262,15 +303,17 @@ sudo env SURIDATA_WAN_IFACE=enp1s0 SURIDATA_LAN_IFACE=enp2s0 \
 | Rule selection | `disable.conf` suppresses selected rules. `drop.conf` converts selected signatures to the drop action through `suricata-update`. Both accept SID and `re:` selections. | `disable.conf` desactiva reglas seleccionadas. `drop.conf` convierte firmas a drop mediante `suricata-update`. Ambos aceptan SID y selecciones `re:`. |
 | Detection | Suricata operates as an IDS using AF-PACKET. Drop-action signatures select alerts for subsequent blocklist processing; they do not make AF-PACKET an inline IPS. | Suricata funciona como IDS mediante AF-PACKET. Las firmas drop seleccionan alertas para procesar bloqueos posteriores. No convierten AF-PACKET en IPS en línea. |
 | Event reading | Read `/var/log/suricata/eve.json` from the saved byte offset and track its device/inode identity. Start from zero when a recorded identity changes after rotation. Rescan existing events for newly selected drop SIDs. Requires one JSON event per line:<ul><li>Process only lines that end on a newline.</li><li>Keep the final fragment without a newline pending for the next run.</li><li>Skip damaged lines, count them and report them with a `WARNING`.</li><li>Save the position after the last processed line.</li><li>Keep the position unchanged when the read fails.</li></ul> | Lee `/var/log/suricata/eve.json` desde el desplazamiento guardado y registra su identidad mediante dispositivo e inode. Empieza desde cero cuando cambia una identidad registrada después de rotar el archivo. Revisa eventos anteriores para nuevos SID drop. Exige un evento JSON por línea:<ul><li>Procesa únicamente las líneas terminadas en salto de línea.</li><li>Conserva pendiente el fragmento final sin salto de línea.</li><li>Descarta las líneas dañadas, las cuenta y las informa con `WARNING`.</li><li>Guarda la posición después de la última línea procesada.</li><li>Conserva la posición cuando falla la lectura.</li></ul> |
-| Address selection | Select the external endpoint when the other endpoint matches an excluded LAN/WAN prefix. Ignore flows with both endpoints local or both external. Accept IPv4 only. | Selecciona el extremo externo cuando el otro coincide con un prefijo LAN/WAN excluido. Ignora flujos completamente locales o externos. Acepta solamente IPv4. |
-| Exclusions | Exclude the LAN network using `SERV_SUBNET`/`SERV_MASK` and, when `WAN_IFACE` exists, its current IPv4 networks. Remove matching addresses already listed. If a configured WAN has no IPv4, abort before changing the blocklist or ipset. Existing blocks remain unchanged. | Excluye la red LAN mediante `SERV_SUBNET`/`SERV_MASK` y, cuando existe `WAN_IFACE`, sus redes IPv4 actuales. Retira direcciones coincidentes previamente listadas. Si una WAN configurada carece de IPv4, aborta antes de modificar la lista o el ipset. Conserva los bloqueos existentes. |
-| Persistent list | Append unique addresses to `/etc/suricata/acl/suridata.txt`. There is no automatic expiration. Manual removal applies on the next refresh, but matching alerts may add addresses again. | Agrega direcciones únicas a `/etc/suricata/acl/suridata.txt`. No existe vencimiento automático. La eliminación manual aplica al actualizar. Alertas coincidentes pueden agregar direcciones nuevamente. |
+| Address selection | Select the external endpoint when the other endpoint matches an excluded LAN/WAN prefix. Ignore flows with both endpoints local or both external. DNS alerts do not add IPs, except `ET DROP` and `ET TOR` signatures; they still appear in EveBox. Accept IPv4 only. | Selecciona el extremo externo cuando el otro coincide con un prefijo LAN/WAN excluido. Ignora flujos completamente locales o externos. Las alertas DNS no agregan IP, salvo las firmas `ET DROP` y `ET TOR`; siguen apareciendo en EveBox. Acepta solamente IPv4. |
+| Exclusions | Exclude the LAN network using `SERV_SUBNET`/`SERV_MASK` and, when `WAN_IFACE` exists, its current IPv4 networks. `0.0.0.0`, which ipset rejects, and loopback (`127.0.0.0/8`) are always ignored. Remove matching addresses already listed. If a configured WAN has no IPv4, abort before changing the blocklist or ipset. Existing blocks remain unchanged. | Excluye la red LAN mediante `SERV_SUBNET`/`SERV_MASK` y, cuando existe `WAN_IFACE`, sus redes IPv4 actuales. `0.0.0.0`, que ipset rechaza, y loopback (`127.0.0.0/8`) siempre se ignoran. Retira direcciones coincidentes previamente listadas. Si una WAN configurada carece de IPv4, aborta antes de modificar la lista o el ipset. Conserva los bloqueos existentes. |
+| DNS allow list | `/etc/suricata/acl/dns.txt` is optional and is not installed. If it exists, its IPs are never blocked, whatever the signature, and they are removed from `blocksuri.txt` and from the ipset. If it does not exist, it is ignored. | `/etc/suricata/acl/dns.txt` es opcional y no se instala. Si existe, sus IP nunca se bloquean, sea cual sea la firma, y se retiran de `blocksuri.txt` y del ipset. Si no existe, se ignora. |
+| Administrator allow list | `/etc/suricata/acl/allowsuri.txt` is installed with no addresses. Add the IPs that Suridata must never block, one IPv4 per line; ranges are ignored. The next run removes them from `blocksuri.txt` and from the ipset. A listed IP is not blocked even if it is malicious; its alerts still appear in EveBox. | `/etc/suricata/acl/allowsuri.txt` se instala sin direcciones. Agrega las IP que Suridata nunca debe bloquear, una IPv4 por línea; los rangos se ignoran. La siguiente ejecución las retira de `blocksuri.txt` y del ipset. Una IP incluida no se bloquea aunque sea maliciosa; sus alertas siguen apareciendo en EveBox. |
+| Persistent list | Append unique addresses to `/etc/suricata/acl/blocksuri.txt`. There is no automatic expiration. Manual removal applies on the next refresh, but matching alerts may add addresses again. | Agrega direcciones únicas a `/etc/suricata/acl/blocksuri.txt`. No existe vencimiento automático. La eliminación manual aplica al actualizar. Alertas coincidentes pueden agregar direcciones nuevamente. |
 | Firewall | Populate a temporary ipset and swap it into `suridata`. Add destination `NFLOG` and `DROP` rules in `mangle/PREROUTING` on the LAN interface. Refresh existing blocks even without new matching SIDs. | Carga un ipset temporal e intercámbialo con `suridata`. Agrega reglas de destino `NFLOG` y `DROP` en `mangle/PREROUTING` sobre LAN. Actualiza bloqueos aunque no existan nuevos SID. |
 | Personal use | A single interface supports IDS inspection and EveBox analysis of the computer's connections. Existing PREROUTING destination rules do not block locally generated outbound traffic; this mode does not add OUTPUT rules. | Una sola interfaz permite inspección IDS y análisis en EveBox de las conexiones del computador. Las reglas de destino existentes en PREROUTING no bloquean el tráfico saliente generado localmente; este modo no agrega reglas OUTPUT. |
 
-> **⚠️ WARNING -- Blocking policy:** Review the supplied SID and category selections before deployment. False positives can block legitimate destinations.
+> **⚠️ WARNING -- Blocking policy:** Review the supplied SID and category selections before deployment. False positives can block legitimate IPs and DNS servers; see `False positives and exclusions`.
 >
-> **⚠️ WARNING -- Política de bloqueo:** Revisa los SID y categorías antes del despliegue. Los falsos positivos pueden bloquear destinos legítimos.
+> **⚠️ WARNING -- Política de bloqueo:** Revisa los SID y categorías antes del despliegue. Los falsos positivos pueden bloquear IP y DNS legítimos; consulta `False positives and exclusions`.
 
 ### EveBox
 
@@ -310,7 +353,7 @@ sudo env SURIDATA_WAN_IFACE=enp1s0 SURIDATA_LAN_IFACE=enp2s0 \
 |---|---|
 | **Steps**. `--restore` lists the backups by date and asks you to choose one; Enter cancels. It shows what it replaces and asks you to type `RESTORE`. It then makes a new backup and stops if that fails. Suridata must be installed. It works even if `suridata.env` is missing or damaged. | **Pasos**. `--restore` lista las copias por fecha y pide elegir una; Enter cancela. Muestra lo que reemplaza y pide escribir `RESTORE`. Después hace una copia nueva y se detiene si esta falla. Suridata debe estar instalado. Funciona aunque `suridata.env` falte o esté dañado. |
 | **Restored**. `/etc/suricata`, `/etc/evebox`, `evebox.service`, and the project `logrotate` and cron files. Restored `drop.conf` and `disable.conf` apply at the next rule update. | **Se restaura**. `/etc/suricata`, `/etc/evebox`, `evebox.service`, y los archivos de `logrotate` y cron del proyecto. `drop.conf` y `disable.conf` restaurados se aplican en la siguiente actualización de reglas. |
-| **Kept**. The current list of blocked IPs, `suridata.txt`. It is recovered from the backup only if it is missing. Files that exist now and are not in the backup are also kept. | **Se conserva**. La lista actual de IP bloqueadas, `suridata.txt`. Solo se recupera de la copia si falta. También se conservan los archivos que existen hoy y no están en la copia. |
+| **Kept**. The current list of blocked IPs, `blocksuri.txt`. It is recovered from the backup only if it is missing. Files that exist now and are not in the backup are also kept. | **Se conserva**. La lista actual de IP bloqueadas, `blocksuri.txt`. Solo se recupera de la copia si falta. También se conservan los archivos que existen hoy y no están en la copia. |
 | **Not restored**. `suribk.sh`, `evebox.list`, `suridata.offset` and `suridata.sids`. The backup does not include rules or events. | **No se restaura**. `suribk.sh`, `evebox.list`, `suridata.offset` y `suridata.sids`. La copia no incluye reglas ni eventos. |
 | **Refused**. A damaged backup, one with unexpected files, one whose `suridata.env` is invalid or has another `BACKUP_DIR`, one whose network or interfaces do not exist on this server, or one where a folder is a link on only one side. | **Se rechaza**. Una copia dañada, una con archivos inesperados, una cuyo `suridata.env` es inválido o tiene otro `BACKUP_DIR`, una cuya red o interfaces no existen en este servidor, o una donde una carpeta es un enlace en un solo lado. |
 | **Interruption**. Suricata and EveBox restart. `--restore` waits up to 60 seconds for each project lock. If the restore fails, the message says what to do: repeat it, or choose a known good backup. After a failed restore the chosen backup is kept, so there can be more than three until the next backup or restore that ends well. | **Interrupción**. Suricata y EveBox se reinician. `--restore` espera hasta 60 segundos por cada bloqueo del proyecto. Si la restauración falla, el mensaje indica qué hacer: repetirla o elegir una copia que haya funcionado. Tras una restauración fallida se conserva la copia elegida; puede haber más de tres hasta el siguiente respaldo o restauración que termine bien. |

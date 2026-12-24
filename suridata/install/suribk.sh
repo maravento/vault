@@ -385,8 +385,8 @@ do_restore() {
     fi
 
     # The list of blocked IPs is restored only when it is missing
-    if [ -e /etc/suricata/acl/suridata.txt ]; then
-        find "$stage" -path "${stage}/etc/suricata/acl/suridata.txt" -delete
+    if [ -e /etc/suricata/acl/blocksuri.txt ]; then
+        find "$stage" -path "${stage}/etc/suricata/acl/blocksuri.txt" -delete
     fi
     find "$stage" -path "${stage}${installed_path}" -delete
 

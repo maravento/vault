@@ -71,26 +71,31 @@ for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "(Get-TimeZone
 
 set "uilang=%def_locale%"
 echo Detected UI language: %def_locale%
+set "chg="
 set /p "chg=Modify it? y/n (Default: Enter = N): "
 if /i "%chg%"=="y" set /p "uilang=Enter UI language, e.g. es-MX, en-US: "
 
 set "syslocale=%def_syslocale%"
 echo Detected system locale: %def_syslocale%
+set "chg="
 set /p "chg=Modify it? y/n (Default: Enter = N): "
 if /i "%chg%"=="y" set /p "syslocale=Enter system locale, e.g. es-MX, en-US: "
 
 set "userlocale=%def_locale%"
 echo Detected user locale: %def_locale%
+set "chg="
 set /p "chg=Modify it? y/n (Default: Enter = N): "
 if /i "%chg%"=="y" set /p "userlocale=Enter user locale, e.g. es-MX, en-US: "
 
 set "inputlocale=%def_inputlocale%"
 echo Detected keyboard layout: %def_inputlocale_name% (%def_inputlocale%)
+set "chg="
 set /p "chg=Modify it? y/n (Default: Enter = N): "
 if /i "%chg%"=="y" set /p "inputlocale=Enter keyboard layout, e.g. 0409:00000409 (US), 080a:0000080a (Mexico): "
 
 set "timezone=%def_timezone%"
 echo Detected time zone: %def_timezone%
+set "chg="
 set /p "chg=Modify it? y/n (Default: Enter = N): "
 if /i "%chg%"=="y" set /p "timezone=Enter time zone, e.g. Central Standard Time (Mexico), SA Pacific Standard Time: "
 

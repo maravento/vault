@@ -138,8 +138,8 @@ echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: trim start..."
 # Execute TRIM
 # -a: all mounted filesystems on devices that support TRIM
 # -v: verbose output
-TRIM_LOG=$(fstrim -av) || { echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: fstrim failed -abort" >&2; exit 1; }
-echo "$TRIM_LOG"
+trim_output=$(fstrim -av) || { echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: fstrim failed -abort" >&2; exit 1; }
+echo "$trim_output"
 
 echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: TRIM finished"
 

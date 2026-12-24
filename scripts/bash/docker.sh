@@ -101,7 +101,7 @@ check_internet() {
 
 # dependencies
 net_checked=0
-for dep in coreutils util-linux grep iproute2 libc-bin ca-certificates curl gnupg lsb-release; do
+for dep in coreutils util-linux passwd grep iproute2 libc-bin ca-certificates curl gnupg lsb-release; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         if [ "$net_checked" -eq 0 ]; then
             if ! command -v ip >/dev/null 2>&1; then

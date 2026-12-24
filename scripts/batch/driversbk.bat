@@ -101,6 +101,14 @@ cls
 echo.
 echo Restoring drivers from: %DEFAULT%
 echo.
+set "found="
+for /f "delims=" %%F in ('dir /s /b /a-d "%DEFAULT%\*.inf" 2^>nul') do set "found=1"
+if not defined found (
+    echo ERROR: No drivers found in %DEFAULT%
+    echo.
+    pause
+    goto :menu
+)
 pnputil /add-driver "%DEFAULT%\*.inf" /subdirs /install
 echo.
 echo Done. Drivers already installed in the system were skipped.

@@ -19,7 +19,7 @@
 # bash watchdog.sh --status  Show status
 #
 # LOG: connection.log, next to this script
-#      PID file under /run/user/<uid>/watchdog.pid
+#      PID file: /var/lock/watchdog-<uid>.pid
 #
 ################################################################################
 
@@ -79,9 +79,7 @@ notify_send_self() {
 # VARIABLES
 # ------------------------------------------------------------------------------
 
-RUN_DIR="/run/user/${UID}"
-mkdir -p "$RUN_DIR"
-PIDFILE="${RUN_DIR}/watchdog.pid"
+PIDFILE="/var/lock/watchdog-${UID}.pid"
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
 LOGFILE="$SCRIPT_DIR/connection.log"
 TARGET="1.1.1.1"
@@ -111,7 +109,10 @@ daemon_alive() {
 start() {
     # prevent overlapping runs
     script_lock="/var/lock/$(basename "$0" .sh).lock"
-    exec 200>"$script_lock"
+    if ! { exec 200>"$script_lock"; }; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot open $(basename "$script_lock") -abort" >&2
+        exit 1
+    fi
     if ! flock -n 200; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: script $(basename "$0") is already running -abort" >&2
         exit 1
@@ -152,9 +153,15 @@ start() {
         done
     ) 200>&- > /dev/null 2>&1 &
 
-    echo $! > "$PIDFILE"
+    watchdog_pid=$!
+    if ! echo "$watchdog_pid" > "$PIDFILE"; then
+        kill "$watchdog_pid" 2>/dev/null
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: watchdog failed to start -abort" >&2
+        exit 1
+    fi
     sleep 0.2
-    if ! daemon_alive "$(cat "$PIDFILE")"; then
+    if ! daemon_alive "$watchdog_pid"; then
+        kill "$watchdog_pid" 2>/dev/null
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: watchdog failed to start -abort" >&2
         rm -f "$PIDFILE"
         exit 1

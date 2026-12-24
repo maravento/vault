@@ -96,7 +96,7 @@ gateproxy/
 ├── scr/                            # deployed to: /etc/scr [0755 root:root]
 │   ├── bkconf.sh                   # configuration backup [0750 root:root]
 │   ├── gpwatch.sh                  # GateProxy services watchdog [0750 root:root]
-│   ├── iptables.sh                 # firewall rules and ipsets
+│   ├── iptables.sh                 # firewall rules and ipsets [0750 root:root]
 │   ├── killswitch.sh               # emergency traffic block [0750 root:root]
 │   └── serverboot.sh               # service startup and restart [0750 root:root]
 └── gpsetup.sh                      # installer
@@ -225,7 +225,7 @@ curl http://SERVER_IP:18800/wpad.pac
         <li>The installer validates the final Netplan configuration with WAN DHCP and a static LAN IPv4. It stops and disables NetworkManager globally, enables and starts systemd-networkd, and runs netplan apply once.</li>
         <li>Before invoking PyDHCP, it verifies WAN/LAN IPv4, the static LAN and Internet connectivity. PyDHCP retains its own static-LAN and DNS-conflict checks.</li>
         <li>Existing YAML and cloud network configuration are protected with .bak copies. A transition failure restores the configuration, service activation/enabled states and previously active NetworkManager connections. An incomplete restore reports an error; this does not reverse the entire installation.</li>
-        <li>The transition is integrated; npswitch.sh is not downloaded or executed. python3-yaml is installed for final Netplan validation.</li>
+        <li>The transition is integrated; <code>nic.sh</code> is downloaded only to install the Webmin module. python3-yaml is installed for final Netplan validation.</li>
       </ul>
     </td>
     <td style="width: 50%; vertical-align: top;">
@@ -233,7 +233,7 @@ curl http://SERVER_IP:18800/wpad.pac
         <li>El instalador valida la configuración final de Netplan con WAN DHCP e IPv4 estática en la LAN. Detiene y deshabilita NetworkManager globalmente, habilita e inicia systemd-networkd y ejecuta netplan apply una vez.</li>
         <li>Antes de ejecutar PyDHCP, verifica las IPv4 WAN/LAN, la LAN estática y la conexión a Internet. PyDHCP conserva sus verificaciones de LAN estática y conflictos DNS.</li>
         <li>Los YAML existentes y la configuración de red cloud se protegen con copias .bak. Un fallo en la transición restaura la configuración, los estados de activación/habilitación de servicios y las conexiones activas de NetworkManager. Una restauración incompleta informa un error; esto no revierte toda la instalación.</li>
-        <li>La transición está integrada; no se descarga ni ejecuta npswitch.sh. Se instala python3-yaml para validar la configuración final de Netplan.</li>
+        <li>La transición está integrada; <code>nic.sh</code> se descarga solo para instalar el módulo de Webmin. Se instala python3-yaml para validar la configuración final de Netplan.</li>
       </ul>
     </td>
   </tr>
@@ -285,10 +285,10 @@ curl http://SERVER_IP:18800/wpad.pac
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-     The installer adjusts two rotation policies it does not own. Both files are copied to <code>.bak</code> before being edited.
+     The installer replaces two rotation policies it does not own. Each existing file is copied to <code>.bak</code> first.
     </td>
     <td style="width: 50%; vertical-align: top;">
-     El instalador ajusta dos políticas de rotación que no le pertenecen. Ambos archivos se copian a <code>.bak</code> antes de editarlos.
+     El instalador reemplaza dos políticas de rotación que no le pertenecen. Antes copia cada archivo existente a <code>.bak</code>.
     </td>
   </tr>
 </table>
@@ -297,8 +297,9 @@ curl http://SERVER_IP:18800/wpad.pac
 | :--- | :--- | :--- | :--- |
 | `/etc/logrotate.d/squid` | `weekly` | Rotation frequency | Frecuencia de rotación |
 | `/etc/logrotate.d/squid` | `rotate 7` | Rotated log files retained | Archivos de log rotados conservados |
-| `/etc/logrotate.d/squid` | `compress`, `delaycompress`, `missingok`, `notifempty` | Added when missing | Se añaden si faltan |
+| `/etc/logrotate.d/squid` | `compress`, `delaycompress`, `missingok`, `notifempty` | Compression and tolerance of missing or empty logs | Compresión y tolerancia de logs ausentes o vacíos |
 | `/etc/logrotate.d/squid` | `create 0640 proxy proxy` | Permissions, owner and group of the recreated log | Permisos, propietario y grupo del log recreado |
+| `/etc/logrotate.d/apache2` | `weekly` | Rotation frequency; Ubuntu defaults to `daily` | Frecuencia de rotación; Ubuntu utiliza `daily` por defecto |
 | `/etc/logrotate.d/apache2` | `rotate 7` | Rotated log files retained; Ubuntu defaults to 14 | Archivos de log rotados conservados; Ubuntu utiliza 14 por defecto |
 
 ### Optional Temporary-Memory Mounts
@@ -352,10 +353,10 @@ none /run/shm tmpfs defaults,ro 0 0                                 # read-only 
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      The installer creates <code>/etc/gateproxy/gateproxy.env</code> after verifying the configured interfaces. It contains <code>WAN_IFACE</code> and <code>BACKUP_DIR</code>. The backup directory must be <code>/etc/bak/gateproxy</code> and is exclusive to <code>bkconf.sh</code>, which aborts on any other value and deletes other contents after publishing an archive. Other keys may be added when Gateproxy itself needs them; module-specific settings remain in their module configurations. The firewall reads DHCP settings from <code>pydhcp.env</code> and proxy ports from <code>proxymon.env</code> when installed. Files are parsed without executing their contents; each required key is checked in its owner file. <code>bkconf.sh</code> includes this directory in its backup. Subsequent changes are made in the configuration owned by the affected module.
+      The installer creates <code>/etc/gateproxy/gateproxy.env</code> after verifying the configured interfaces. It contains <code>WAN_IFACE</code> and <code>BACKUP_DIR</code>. The backup directory must be <code>/etc/bak/gateproxy</code> and is exclusive to <code>bkconf.sh</code>, which aborts on any other value and deletes other contents after publishing an archive. Other keys may be added when Gateproxy itself needs them; module-specific settings remain in their module configurations. The firewall reads DHCP settings from <code>pydhcp.env</code>; the proxy ports are in the <code>SERVICE PORTS</code> block of <code>iptables.sh</code>. Files are parsed without executing their contents; each required key is checked in its owner file. <code>bkconf.sh</code> includes this directory in its backup. Subsequent changes are made in the configuration owned by the affected module.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      El instalador crea <code>/etc/gateproxy/gateproxy.env</code> después de verificar las interfaces configuradas. Contiene <code>WAN_IFACE</code> y <code>BACKUP_DIR</code>. El directorio de respaldo debe ser <code>/etc/bak/gateproxy</code> y es exclusivo de <code>bkconf.sh</code>, que aborta con cualquier otro valor y elimina el resto del contenido tras publicar un respaldo. Se pueden añadir otras claves cuando el propio Gateproxy las necesite; los parámetros específicos de módulos permanecen en sus configuraciones. El firewall lee los datos DHCP desde <code>pydhcp.env</code> y los puertos del proxy desde <code>proxymon.env</code> cuando está instalado. Los archivos se interpretan sin ejecutar su contenido; cada clave requerida se comprueba en el archivo de su propietario. <code>bkconf.sh</code> incluye este directorio en su respaldo. Los cambios posteriores se realizan en la configuración propia del módulo afectado.
+      El instalador crea <code>/etc/gateproxy/gateproxy.env</code> después de verificar las interfaces configuradas. Contiene <code>WAN_IFACE</code> y <code>BACKUP_DIR</code>. El directorio de respaldo debe ser <code>/etc/bak/gateproxy</code> y es exclusivo de <code>bkconf.sh</code>, que aborta con cualquier otro valor y elimina el resto del contenido tras publicar un respaldo. Se pueden añadir otras claves cuando el propio Gateproxy las necesite; los parámetros específicos de módulos permanecen en sus configuraciones. El firewall lee los datos DHCP desde <code>pydhcp.env</code>; los puertos del proxy están en el bloque <code>SERVICE PORTS</code> de <code>iptables.sh</code>. Los archivos se interpretan sin ejecutar su contenido; cada clave requerida se comprueba en el archivo de su propietario. <code>bkconf.sh</code> incluye este directorio en su respaldo. Los cambios posteriores se realizan en la configuración propia del módulo afectado.
     </td>
   </tr>
 </table>
@@ -476,7 +477,7 @@ BACKUP_DIR=/etc/bak/gateproxy
 
 | Tool | Purpose | Propósito |
 | :--- | :--- | :--- |
-| `iw` | Wireless interfaces (`iwconfig`, `iwlist`, `iwpriv`) | Interfaces inalámbricas (`iwconfig`, `iwlist`, `iwpriv`) |
+| `iw` | Wireless interfaces (`iw dev`) | Interfaces inalámbricas (`iw dev`) |
 | `fping`, `ethtool` | Host reachability and NIC settings | Alcance de hosts y ajustes de la tarjeta de red |
 | `iperf3` | Throughput test (server: `iperf3 -s`, client: `iperf3 -c SERVER_IP`) | Prueba de rendimiento (servidor: `iperf3 -s`, cliente: `iperf3 -c SERVER_IP`) |
 | `masscan`, `nmap`, `python3-nmap`, `ndiff` | Port scanning and scan comparison | Escaneo de puertos y comparación de escaneos |
@@ -533,15 +534,22 @@ sudo rm -r /root/recovery
 /etc/squid/acl/
 ├── aipextra.txt
 ├── allowdomains.txt
+├── allowip.txt       # downloaded from BlackIP
+├── blackweb.txt      # downloaded from BlackWeb
 ├── blockdomains.txt
 ├── blockext.txt
 ├── blockmime.txt
-└── blockpatterns.txt
+├── blockpatterns.txt
+├── blocktlds.txt     # downloaded from BlackWeb
+├── blockua.txt       # downloaded from BlackWeb
+├── rwext.txt         # downloaded from BlackWeb
+├── web3domains.txt   # downloaded from BlackWeb
+└── web3tld.txt       # downloaded from BlackWeb
 ```
 
-> Suricata's blocklist (`suridata.txt`) is not under `/etc/acl/`: it lives in `/etc/suricata/acl/suridata.txt`, generated by `suridata.sh`. MACs blocked from a DHCP lease (`blockdhcp.txt`) belong to pydhcp and live at `/etc/pydhcp/acl/blockdhcp.txt`.
+> Suricata's blocklist (`blocksuri.txt`) is not under `/etc/acl/`: it lives in `/etc/suricata/acl/blocksuri.txt`, generated by `suridata.sh`. MACs blocked from a DHCP lease (`blockdhcp.txt`) belong to pydhcp and live at `/etc/pydhcp/acl/blockdhcp.txt`.
 >
-> La lista de bloqueo de Suricata (`suridata.txt`) no está en `/etc/acl/`: vive en `/etc/suricata/acl/suridata.txt`, generada por `suridata.sh`. Las MAC bloqueadas por concesión DHCP (`blockdhcp.txt`) pertenecen a pydhcp y viven en `/etc/pydhcp/acl/blockdhcp.txt`.
+> La lista de bloqueo de Suricata (`blocksuri.txt`) no está en `/etc/acl/`: vive en `/etc/suricata/acl/blocksuri.txt`, generada por `suridata.sh`. Las MAC bloqueadas por concesión DHCP (`blockdhcp.txt`) pertenecen a pydhcp y viven en `/etc/pydhcp/acl/blockdhcp.txt`.
 
 #### Firewall
 
@@ -590,11 +598,11 @@ sudo rm -r /root/recovery
 
 | Function | Description | Descripción |
 | :--- | :--- | :--- |
-| Alert processing | Suricata records alerts in IDS mode. Every five minutes, `suridata.sh` processes alerts whose SIDs have a `drop` action in the generated rules. It adds the remote IP of each alert, source or destination, to `suridata.txt`, updates the `suridata` ipset and inserts its own NFLOG and DROP rules at the start of mangle PREROUTING. These rules apply to the LAN interface without a MAC-group exemption. After `iptables.sh` clears the tables, the next `suridata.sh` run reinstalls them. | Suricata registra alertas en modo IDS. Cada cinco minutos, `suridata.sh` procesa las alertas cuyas SID tienen acción `drop` en las reglas generadas. Añade la IP remota de cada alerta, origen o destino, a `suridata.txt`, actualiza el ipset `suridata` e inserta sus propias reglas NFLOG y DROP al inicio de mangle PREROUTING. Estas reglas se aplican a la interfaz LAN sin una excepción por grupo MAC. Después de que `iptables.sh` vacía las tablas, la siguiente ejecución de `suridata.sh` las reinstala. |
-| Rule updates | <ul><li><b>Editing <code>drop.conf</code> / <code>disable.conf</code>:</b> <code>suricataupdate.sh</code> is the only script that reads these files and applies them to <code>suricata.rules</code>; it only runs once a day via cron (2 AM).</li><li>A SID you just added to <code>drop.conf</code> stays as plain <code>alert</code> (not blocked) until that cron runs.</li><li>To apply the change immediately, run both in order: <code>sudo /etc/suricata/suricataupdate.sh && sudo /etc/suricata/suridata.sh</code> — on that first <code>suridata.sh</code> run after the SID becomes <code>drop</code>, it also does a one-time full <code>eve.json</code> rescan for that SID (tracked via <code>suridata.sids</code>), so alerts that already fired earlier that day get backfilled into <code>suridata.txt</code> too, not just alerts from that point forward.</li></ul> | <ul><li><b>Al editar <code>drop.conf</code> / <code>disable.conf</code>:</b> <code>suricataupdate.sh</code> es el único script que lee estos archivos y los aplica a <code>suricata.rules</code>; corre una sola vez al día por cron (2 AM).</li><li>Una SID recién agregada a <code>drop.conf</code> queda como <code>alert</code> plano (sin bloquear) hasta que corra ese cron.</li><li>Para aplicar el cambio de inmediato, corre ambos en orden: <code>sudo /etc/suricata/suricataupdate.sh && sudo /etc/suricata/suridata.sh</code> — en esa primera corrida de <code>suridata.sh</code> después de que la SID pasa a <code>drop</code>, también hace un escaneo completo único de <code>eve.json</code> para esa SID (rastreado vía <code>suridata.sids</code>), así que las alertas que ya habían ocurrido ese mismo día también quedan agregadas a <code>suridata.txt</code>, no solo las de ahí en adelante.</li></ul> |
+| Alert processing | Suricata records alerts in IDS mode. Every five minutes, `suridata.sh` processes alerts whose SIDs have a `drop` action in the generated rules. It adds the remote IP of each alert, source or destination, to `blocksuri.txt`, except for DNS alerts other than `ET DROP` and `ET TOR`, updates the `suridata` ipset and inserts its own NFLOG and DROP rules at the start of mangle PREROUTING. These rules apply to the LAN interface without a MAC-group exemption. After `iptables.sh` clears the tables, the next `suridata.sh` run reinstalls them. | Suricata registra alertas en modo IDS. Cada cinco minutos, `suridata.sh` procesa las alertas cuyas SID tienen acción `drop` en las reglas generadas. Añade la IP remota de cada alerta, origen o destino, a `blocksuri.txt`, salvo en las alertas DNS que no sean `ET DROP` ni `ET TOR`, actualiza el ipset `suridata` e inserta sus propias reglas NFLOG y DROP al inicio de mangle PREROUTING. Estas reglas se aplican a la interfaz LAN sin una excepción por grupo MAC. Después de que `iptables.sh` vacía las tablas, la siguiente ejecución de `suridata.sh` las reinstala. |
+| Rule updates | <ul><li><b>Editing <code>drop.conf</code> / <code>disable.conf</code>:</b> <code>suricataupdate.sh</code> is the only script that reads these files and applies them to <code>suricata.rules</code>; it only runs once a day via cron (2 AM).</li><li>A SID you just added to <code>drop.conf</code> stays as plain <code>alert</code> (not blocked) until that cron runs.</li><li>To apply the change immediately, run both in order: <code>sudo /etc/suricata/suricataupdate.sh && sudo /etc/suricata/suridata.sh</code> — on that first <code>suridata.sh</code> run after the SID becomes <code>drop</code>, it also does a one-time full <code>eve.json</code> rescan for that SID (tracked via <code>suridata.sids</code>), so alerts that already fired earlier that day get backfilled into <code>blocksuri.txt</code> too, not just alerts from that point forward.</li></ul> | <ul><li><b>Al editar <code>drop.conf</code> / <code>disable.conf</code>:</b> <code>suricataupdate.sh</code> es el único script que lee estos archivos y los aplica a <code>suricata.rules</code>; corre una sola vez al día por cron (2 AM).</li><li>Una SID recién agregada a <code>drop.conf</code> queda como <code>alert</code> plano (sin bloquear) hasta que corra ese cron.</li><li>Para aplicar el cambio de inmediato, corre ambos en orden: <code>sudo /etc/suricata/suricataupdate.sh && sudo /etc/suricata/suridata.sh</code> — en esa primera corrida de <code>suridata.sh</code> después de que la SID pasa a <code>drop</code>, también hace un escaneo completo único de <code>eve.json</code> para esa SID (rastreado vía <code>suridata.sids</code>), así que las alertas que ya habían ocurrido ese mismo día también quedan agregadas a <code>blocksuri.txt</code>, no solo las de ahí en adelante.</li></ul> |
 | Live blocking | Between reloads, <code>suridata.sh</code> also patches the live <code>suridata</code> ipset directly with any newly found IP, so a new block takes effect within one cron cycle instead of waiting for the next full firewall reload. | Entre recargas, <code>suridata.sh</code> también aplica directamente al ipset <code>suridata</code> en vivo cualquier IP recién encontrada, para que un nuevo bloqueo surta efecto en el mismo ciclo de cron, sin esperar la siguiente recarga completa del firewall. |
 | Log cleanup | <b>Log cleanup:</b> <code>suricataclean.sh</code> runs monthly via cron and truncates Suricata's own logs. It is the third and last cron entry of the Suricata component, alongside <code>suricataupdate.sh</code> (daily, 2 AM) and <code>suridata.sh</code> (every 5 minutes). | <b>Limpieza de logs:</b> <code>suricataclean.sh</code> corre por cron una vez al mes y trunca los logs propios de Suricata. Es la tercera y última entrada de cron del componente Suricata, junto a <code>suricataupdate.sh</code> (diaria, 2 AM) y <code>suridata.sh</code> (cada 5 minutos). |
-| Local exclusion | <ul><li><b>Local exclusion:</b> Suridata reads <code>SERV_SUBNET</code>, <code>SERV_MASK</code> and <code>WAN_IFACE</code> from <code>/etc/suricata/data/suridata.env</code>.</li><li>It excludes the complete configured LAN network and current WAN IPv4 networks, using their actual masks.</li><li>No <code>/24</code> is assumed.</li><li>Matching addresses already present are removed from the blocklist and live ipset.</li><li>Missing or invalid required network settings abort execution.</li><li>Suridata validates LAN/WAN IPv4 before installing its packages.</li><li>If runtime WAN IPv4 detection fails, it aborts before changing blocks; existing blocks remain unchanged.</li></ul> | <ul><li><b>Exclusión local:</b> Suridata lee <code>SERV_SUBNET</code>, <code>SERV_MASK</code> y <code>WAN_IFACE</code> desde <code>/etc/suricata/data/suridata.env</code>.</li><li>Excluye la red LAN completa y las redes IPv4 WAN actuales mediante sus máscaras reales.</li><li>No asume <code>/24</code>.</li><li>Retira direcciones coincidentes de la lista y del ipset activo.</li><li>Aborta si faltan ajustes de red requeridos o son inválidos.</li><li>Suridata valida IPv4 LAN/WAN antes de instalar sus paquetes.</li><li>Si falla detectar IPv4 WAN durante la ejecución, aborta antes de modificar bloqueos; conserva los existentes.</li></ul> |
+| Local exclusion | <ul><li><b>Local exclusion:</b> Suridata reads <code>SERV_SUBNET</code>, <code>SERV_MASK</code> and <code>WAN_IFACE</code> from <code>/etc/suricata/data/suridata.env</code>.</li><li>It excludes the complete configured LAN network and current WAN IPv4 networks, using their actual masks.</li><li>No <code>/24</code> is assumed.</li><li>It also excludes the IPs the administrator adds to <code>/etc/suricata/acl/allowsuri.txt</code> and, only if the file exists, those in <code>/etc/suricata/acl/dns.txt</code>.</li><li>Matching addresses already present are removed from the blocklist and live ipset.</li><li>Missing or invalid required network settings abort execution.</li><li>Suridata validates LAN/WAN IPv4 before installing its packages.</li><li>If runtime WAN IPv4 detection fails, it aborts before changing blocks; existing blocks remain unchanged.</li></ul> | <ul><li><b>Exclusión local:</b> Suridata lee <code>SERV_SUBNET</code>, <code>SERV_MASK</code> y <code>WAN_IFACE</code> desde <code>/etc/suricata/data/suridata.env</code>.</li><li>Excluye la red LAN completa y las redes IPv4 WAN actuales mediante sus máscaras reales.</li><li>No asume <code>/24</code>.</li><li>También excluye las IP que el administrador agrega en <code>/etc/suricata/acl/allowsuri.txt</code> y, solo si el archivo existe, las de <code>/etc/suricata/acl/dns.txt</code>.</li><li>Retira direcciones coincidentes de la lista y del ipset activo.</li><li>Aborta si faltan ajustes de red requeridos o son inválidos.</li><li>Suridata valida IPv4 LAN/WAN antes de instalar sus paquetes.</li><li>Si falla detectar IPv4 WAN durante la ejecución, aborta antes de modificar bloqueos; conserva los existentes.</li></ul> |
 
 ##### Security Rules
 
@@ -624,7 +632,7 @@ sudo rm -r /root/recovery
 
 <table width="100%">
   <tr><th>Service / Servicio</th><th>Ports / Puertos</th></tr>
-  <tr><td>Printing / Impresión</td><td>IPP 631, JetDirect/RAW 9100, SNMP 161–162, prnrequest/prnstatus 3910–3911</td></tr>
+  <tr><td>Printing / Impresión</td><td>IPP 631, JetDirect/RAW 9100, SNMP 161–162, prnrequest/prnstatus 3910–3911, Epson ENPC UDP 3289</td></tr>
   <tr><td>Email / Correo</td><td>SMTP 465, 587; IMAP 993; POP3 995; STARTTLS 143, 110</td></tr>
   <tr><td>Messaging / XMPP / Mensajería / XMPP</td><td>5222, 5223, 5228, 5269</td></tr>
   <tr><td>WebRTC / STUN-TURN / WebRTC / STUN-TURN</td><td>UDP 3478–3481, 19302–19309; TCP 3478, 5349</td></tr>
@@ -762,6 +770,21 @@ sudo rm -r /root/recovery
 >
 > **⚠️ WARNING -- Intended environment:** Gateproxy es un script diseñado para entornos de red muy específicos (ver Requirements arriba para el SO/versión soportada). No está destinado para uso general ni en producción. Usarlo fuera del entorno para el que fue diseñado puede causar comportamientos inesperados o una mala configuración del sistema. Úselo bajo su propio riesgo.
 
+## SCRIPT LOG DETAILS
+
+---
+
+<table width="100%">
+  <tr>
+    <td style="width: 50%; vertical-align: top;">
+      <code>gpsetup.log</code> is written beside <code>gpsetup.sh</code> and cleared at the start of each run. <code>iptables.sh</code> and <code>killswitch.sh</code> share <code>/var/log/iptables.log</code>; <code>gpsetup.sh</code> configures its weekly rotation in <code>/etc/logrotate.d/iptables</code>.
+    </td>
+    <td style="width: 50%; vertical-align: top;">
+      <code>gpsetup.log</code> se guarda junto a <code>gpsetup.sh</code> y se vacía al iniciar cada ejecución. <code>iptables.sh</code> y <code>killswitch.sh</code> comparten <code>/var/log/iptables.log</code>; <code>gpsetup.sh</code> configura su rotación semanal en <code>/etc/logrotate.d/iptables</code>.
+    </td>
+  </tr>
+</table>
+
 ## NOTICE
 
 ---
@@ -792,10 +815,3 @@ sudo rm -r /root/recovery
 ---
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-## Script logs / Logs de scripts
-
-`gpsetup.log` is written beside `gpsetup.sh` and cleared at the start of each run. `iptables.sh` and `killswitch.sh` share `/var/log/iptables.log`; `gpsetup.sh` configures its weekly rotation in `/etc/logrotate.d/iptables`.
-
-`gpsetup.log` se guarda junto a `gpsetup.sh` y se vacía al iniciar cada ejecución. `iptables.sh` y `killswitch.sh` comparten `/var/log/iptables.log`; `gpsetup.sh` configura su rotación semanal en `/etc/logrotate.d/iptables`.
-

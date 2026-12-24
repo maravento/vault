@@ -132,8 +132,8 @@ done
 # ------------------------------------------------------------------------------
 
 # Declare the configuration values used by this script
-BRIDGE_NAME="br0"
-BRIDGE_SLAVE="${BRIDGE_NAME}-slave"
+bridge_name="br0"
+bridge_slave="${bridge_name}-slave"
 INTERFACE=""
 # interface and UUID of the profile that was active before the bridge
 profile_file="/run/bridge.profile"
@@ -173,7 +173,7 @@ detect_ethernet_interface() {
 # or more than one.
 get_bridge_port() {
     local port member ports=()
-    port=$(nmcli -g connection.interface-name connection show "$BRIDGE_SLAVE" 2>/dev/null)
+    port=$(nmcli -g connection.interface-name connection show "$bridge_slave" 2>/dev/null)
     if [ -n "$port" ] && ip link show "$port" >/dev/null 2>&1; then
         echo "$port"
         return 0
@@ -183,7 +183,7 @@ get_bridge_port() {
         if nmcli -t -f DEVICE,TYPE device status | grep -qxF "${member}:ethernet"; then
             ports+=("$member")
         fi
-    done < <(ip -br link show master "$BRIDGE_NAME" 2>/dev/null | awk '{sub(/@.*/, "", $1); print $1}')
+    done < <(ip -br link show master "$bridge_name" 2>/dev/null | awk '{sub(/@.*/, "", $1); print $1}')
 
     [ "${#ports[@]}" -eq 1 ] || return 1
     echo "${ports[0]}"
@@ -254,9 +254,9 @@ get_profile_name() {
 }
 
 bridge_exists() {
-    ip link show "$BRIDGE_NAME" &>/dev/null || \
-    nmcli connection show "$BRIDGE_NAME" &>/dev/null || \
-    nmcli connection show "$BRIDGE_SLAVE" &>/dev/null
+    ip link show "$bridge_name" &>/dev/null || \
+    nmcli connection show "$bridge_name" &>/dev/null || \
+    nmcli connection show "$bridge_slave" &>/dev/null
 }
 
 show_restored_status() {
@@ -276,12 +276,12 @@ show_restored_status() {
 show_final_status() {
     echo ""
     echo "=== FINAL STATUS ==="
-    if ip link show "$BRIDGE_NAME" 2>/dev/null | grep -q "state UP"; then
-        echo "Bridge ${BRIDGE_NAME} activated successfully"
+    if ip link show "$bridge_name" 2>/dev/null | grep -q "state UP"; then
+        echo "Bridge ${bridge_name} activated successfully"
         echo ""
-        ip -br addr show "$BRIDGE_NAME"
+        ip -br addr show "$bridge_name"
         echo ""
-        if bridge link show dev "$INTERFACE" 2>/dev/null | grep -q "$BRIDGE_NAME"; then
+        if bridge link show dev "$INTERFACE" 2>/dev/null | grep -q "$bridge_name"; then
             echo "${INTERFACE} successfully linked to bridge"
         else
             echo "${INTERFACE} NOT linked to bridge"
@@ -298,10 +298,10 @@ show_final_status() {
 
 cleanup_all_connections() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Cleaning up all bridge connections..."
-    nmcli connection delete "$BRIDGE_SLAVE" 2>/dev/null || true
-    nmcli connection delete "$BRIDGE_NAME" 2>/dev/null || true
-    ip link set dev "$BRIDGE_NAME" down 2>/dev/null || true
-    ip link delete "$BRIDGE_NAME" type bridge 2>/dev/null || true
+    nmcli connection delete "$bridge_slave" 2>/dev/null || true
+    nmcli connection delete "$bridge_name" 2>/dev/null || true
+    ip link set dev "$bridge_name" down 2>/dev/null || true
+    ip link delete "$bridge_name" type bridge 2>/dev/null || true
     sleep 2
 }
 
@@ -311,7 +311,7 @@ create_bridge_connection() {
     original_conn=$(get_original_profile "$INTERFACE")
     [ -n "$original_conn" ] && echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: original connection detected: $(get_profile_name "$original_conn")"
 
-    if ! nmcli connection add type bridge con-name "$BRIDGE_NAME" ifname "$BRIDGE_NAME" \
+    if ! nmcli connection add type bridge con-name "$bridge_name" ifname "$bridge_name" \
         ipv4.method auto ipv6.method auto \
         ipv4.dhcp-timeout 30 ipv6.dhcp-timeout 30 \
         bridge.stp no \
@@ -320,10 +320,10 @@ create_bridge_connection() {
         return 1
     fi
 
-    if ! nmcli connection add type bridge-slave con-name "$BRIDGE_SLAVE" ifname "$INTERFACE" \
-        master "$BRIDGE_NAME" connection.autoconnect no 2>&1; then
+    if ! nmcli connection add type bridge-slave con-name "$bridge_slave" ifname "$INTERFACE" \
+        master "$bridge_name" connection.autoconnect no 2>&1; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] cannot create bridge-slave" >&2
-        nmcli connection delete "$BRIDGE_NAME" 2>/dev/null || true
+        nmcli connection delete "$bridge_name" 2>/dev/null || true
         return 1
     fi
 
@@ -332,20 +332,20 @@ create_bridge_connection() {
 }
 
 force_interface_to_bridge() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Forcing link of $INTERFACE to $BRIDGE_NAME..."
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Forcing link of $INTERFACE to $bridge_name..."
 
     ip link set dev "$INTERFACE" down 2>/dev/null || true
     sleep 1
-    ip link set dev "$INTERFACE" master "$BRIDGE_NAME" 2>/dev/null || true
+    ip link set dev "$INTERFACE" master "$bridge_name" 2>/dev/null || true
     sleep 1
     ip link set dev "$INTERFACE" up 2>/dev/null || true
     sleep 2
 
-    if ! bridge link show dev "$INTERFACE" 2>/dev/null | grep -q "$BRIDGE_NAME"; then
+    if ! bridge link show dev "$INTERFACE" 2>/dev/null | grep -q "$bridge_name"; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Retrying link..."
         ip link set dev "$INTERFACE" nomaster 2>/dev/null || true
         sleep 1
-        ip link set dev "$INTERFACE" master "$BRIDGE_NAME" 2>/dev/null || true
+        ip link set dev "$INTERFACE" master "$bridge_name" 2>/dev/null || true
         sleep 2
     fi
 }
@@ -367,7 +367,7 @@ activate_bridge() {
     fi
 
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Activating bridge first..."
-    if ! nmcli connection up "$BRIDGE_NAME" 2>&1; then
+    if ! nmcli connection up "$bridge_name" 2>&1; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] cannot activate bridge" >&2
         return 1
     fi
@@ -376,16 +376,16 @@ activate_bridge() {
     force_interface_to_bridge
 
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Activating slave..."
-    if ! nmcli connection up "$BRIDGE_SLAVE" 2>&1; then
+    if ! nmcli connection up "$bridge_slave" 2>&1; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Problem activating slave, but continuing..."
     fi
     sleep 3
 
-    if bridge link show dev "$INTERFACE" 2>/dev/null | grep -q "$BRIDGE_NAME"; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: $INTERFACE linked to $BRIDGE_NAME"
+    if bridge link show dev "$INTERFACE" 2>/dev/null | grep -q "$bridge_name"; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: $INTERFACE linked to $bridge_name"
         return 0
     else
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] cannot link $INTERFACE to $BRIDGE_NAME" >&2
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] cannot link $INTERFACE to $bridge_name" >&2
         return 1
     fi
 }
@@ -396,7 +396,7 @@ wait_for_dhcp() {
     local attempt=0
 
     while [ $attempt -lt $max_attempts ]; do
-        if ip addr show "$BRIDGE_NAME" | grep -q "inet "; then
+        if ip addr show "$bridge_name" | grep -q "inet "; then
             echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: IP address obtained via DHCP"
             return 0
         fi
@@ -406,13 +406,13 @@ wait_for_dhcp() {
 
         if [ $((attempt % 2)) -eq 0 ]; then
             echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Forcing DHCP renewal..."
-            nmcli device reapply "$BRIDGE_NAME" 2>/dev/null || true
+            nmcli device reapply "$bridge_name" 2>/dev/null || true
         fi
 
         sleep 5
     done
 
-    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] no IP from DHCP on $BRIDGE_NAME" >&2
+    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] no IP from DHCP on $bridge_name" >&2
     return 1
 }
 
@@ -420,14 +420,14 @@ wait_for_dhcp() {
 restore_normal_network() {
     local restored=1
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Restoring normal network configuration..."
-    nmcli connection down "$BRIDGE_SLAVE" 2>/dev/null || true
-    nmcli connection down "$BRIDGE_NAME" 2>/dev/null || true
+    nmcli connection down "$bridge_slave" 2>/dev/null || true
+    nmcli connection down "$bridge_name" 2>/dev/null || true
     sleep 2
-    nmcli connection delete "$BRIDGE_SLAVE" 2>/dev/null || true
-    nmcli connection delete "$BRIDGE_NAME" 2>/dev/null || true
+    nmcli connection delete "$bridge_slave" 2>/dev/null || true
+    nmcli connection delete "$bridge_name" 2>/dev/null || true
     sleep 1
-    ip link set dev "$BRIDGE_NAME" down 2>/dev/null || true
-    ip link delete "$BRIDGE_NAME" type bridge 2>/dev/null || true
+    ip link set dev "$bridge_name" down 2>/dev/null || true
+    ip link delete "$bridge_name" type bridge 2>/dev/null || true
 
     if [ -n "$INTERFACE" ] && [ "$INTERFACE" != "unknown" ]; then
         ip addr flush dev "$INTERFACE" 2>/dev/null || true
@@ -458,7 +458,7 @@ restore_normal_network() {
 # changes if the port cannot be identified.
 remove_bridge() {
     if ! INTERFACE=$(get_bridge_port); then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] cannot identify the port of $BRIDGE_NAME" >&2
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] cannot identify the port of $bridge_name" >&2
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [2/2] network unchanged -abort" >&2
         exit 1
     fi
@@ -486,7 +486,7 @@ case "${1:-}" in
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: active Ethernet interface: $INTERFACE"
 
         if bridge_exists; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: bridge $BRIDGE_NAME exists; run --off first -abort" >&2
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: bridge $bridge_name exists; run --off first -abort" >&2
             exit 1
         fi
 
@@ -495,7 +495,7 @@ case "${1:-}" in
             exit 1
         fi
 
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Activating bridge ${BRIDGE_NAME} on ${INTERFACE}..."
+        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Activating bridge ${bridge_name} on ${INTERFACE}..."
         cleanup_all_connections
 
         if ! create_bridge_connection || ! activate_bridge || ! wait_for_dhcp || ! show_final_status; then
@@ -512,24 +512,24 @@ case "${1:-}" in
         if bridge_exists; then
             remove_bridge
         else
-            echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: bridge $BRIDGE_NAME not active -skip"
+            echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: bridge $bridge_name not active -skip"
         fi
         ;;
 
     --status)
         INTERFACE=$(get_ethernet_interface_for_status)
         echo "=== CONNECTION STATUS ==="
-        nmcli connection show | grep -E "(${BRIDGE_NAME}|${BRIDGE_SLAVE})" \
+        nmcli connection show | grep -E "(${bridge_name}|${bridge_slave})" \
             || echo "No active bridge connections"
         original_conn=$(get_original_profile "$INTERFACE")
         [ -n "$original_conn" ] && echo "Original connection: $(get_profile_name "$original_conn")"
 
         echo ""
         echo "=== INTERFACE STATUS ==="
-        echo "Bridge ${BRIDGE_NAME}:"
-        if ip link show "$BRIDGE_NAME" 2>/dev/null; then
-            ip -br addr show "$BRIDGE_NAME"
-            if bridge link show dev "$INTERFACE" 2>/dev/null | grep -q "$BRIDGE_NAME"; then
+        echo "Bridge ${bridge_name}:"
+        if ip link show "$bridge_name" 2>/dev/null; then
+            ip -br addr show "$bridge_name"
+            if bridge link show dev "$INTERFACE" 2>/dev/null | grep -q "$bridge_name"; then
                 echo "${INTERFACE} linked to bridge"
             else
                 echo "${INTERFACE} NOT linked to bridge"
@@ -549,7 +549,7 @@ case "${1:-}" in
 
     --clean)
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Complete cleanup of bridge connections..."
-        if ip link show "$BRIDGE_NAME" >/dev/null 2>&1; then
+        if ip link show "$bridge_name" >/dev/null 2>&1; then
             remove_bridge
         else
             cleanup_all_connections
@@ -563,7 +563,7 @@ case "${1:-}" in
         echo "Usage: sudo $0 [--on|--off|--status|--clean]"
         echo ""
         echo "Options:"
-        echo "--on - Activate bridge ${BRIDGE_NAME}"
+        echo "--on - Activate bridge ${bridge_name}"
         echo "--off - Deactivate bridge and restore original configuration"
         echo "--status - Check detailed status"
         echo "--clean - Clean up bridge connections"

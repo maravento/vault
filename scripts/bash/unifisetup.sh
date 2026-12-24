@@ -24,6 +24,7 @@
 # sudo bash unifisetup.sh --uninstall network   Uninstall
 # sudo bash unifisetup.sh --uninstall osserver  Uninstall
 # sudo bash unifisetup.sh --status              Show status
+# sudo bash unifisetup.sh -h                    Show usage
 # sudo bash unifisetup.sh --help                Show usage
 #
 # LOG: unifisetup.log, next to this script (rewritten on each run)
@@ -191,7 +192,7 @@ min_minor="04"
 
 select_lan_interface() {
     local -a ifaces
-    local i choice addrs
+    local iface_index choice addrs
     mapfile -t ifaces < <(list_ipv4_ifaces)
     if [ "${#ifaces[@]}" -eq 0 ]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: no active interface with global IPv4 -abort" >&2
@@ -203,9 +204,9 @@ select_lan_interface() {
     fi
     echo "" >&2
     echo "==== Available LAN Interfaces ====" >&2
-    for i in "${!ifaces[@]}"; do
-        addrs=$(ip -4 -o addr show dev "${ifaces[$i]}" scope global | awk '{print $4}' | paste -sd' ')
-        printf ' [%d] %s (UP, %s)\n' "$((i+1))" "${ifaces[$i]}" "$addrs" >&2
+    for iface_index in "${!ifaces[@]}"; do
+        addrs=$(ip -4 -o addr show dev "${ifaces[$iface_index]}" scope global | awk '{print $4}' | paste -sd' ')
+        printf ' [%d] %s (UP, %s)\n' "$((iface_index+1))" "${ifaces[$iface_index]}" "$addrs" >&2
     done
     while true; do
         read -r -p "Select LAN Interface [1-${#ifaces[@]}]: " choice || {
@@ -223,7 +224,7 @@ select_lan_interface() {
 }
 
 select_lan_address() {
-    local iface="$1" choice i
+    local iface="$1" choice address_index
     local -a addresses
     mapfile -t addresses < <(ip -4 -o addr show dev "$iface" scope global | awk '{print $4}')
     if [ "${#addresses[@]}" -eq 0 ]; then
@@ -236,8 +237,8 @@ select_lan_address() {
     fi
     echo "" >&2
     echo "==== Available LAN IPv4 Addresses ====" >&2
-    for i in "${!addresses[@]}"; do
-        printf ' [%d] %s\n' "$((i+1))" "${addresses[$i]}" >&2
+    for address_index in "${!addresses[@]}"; do
+        printf ' [%d] %s\n' "$((address_index+1))" "${addresses[$address_index]}" >&2
     done
     while true; do
         read -r -p "Select LAN IPv4 [1-${#addresses[@]}]: " choice || {
@@ -305,7 +306,7 @@ command -v awk >/dev/null 2>&1 || { echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: aw
 # dependencies the script itself needs, including the tools it uses to
 # install UniFi; UniFi's own packages are installed by install_network/osserver
 net_checked=0
-for dep in coreutils util-linux grep sed iproute2 libc-bin curl gnupg jq ca-certificates apt-transport-https; do
+for dep in coreutils findutils util-linux procps grep sed iproute2 libc-bin curl gnupg jq ca-certificates apt-transport-https; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         if [ "$net_checked" -eq 0 ]; then
             if ! command -v ip >/dev/null 2>&1; then

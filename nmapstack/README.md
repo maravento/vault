@@ -100,7 +100,7 @@ var/
     └── nwatch/                     # panel root [0755 root:root]
         └── data/                   # runtime state [0775 www-data:www-data]
             ├── nwatch.db           # SQLite database [0640 root:www-data]
-            ├── port_scan_status.conf# last port scan status [0664 www-data:www-data]
+            ├── port_scan_status.conf # last port scan status [0664 www-data:www-data]
             └── ports_mode.conf     # active mode and target IP [0664 www-data:www-data]
 ```
 
@@ -243,10 +243,10 @@ var/
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-     Nscan sends the developer information only to confirm that installation completed successfully. The information is used for statistics and to improve the installer. It does not include personal data. Example:
+     Nscan sends the developer information only to confirm that installation completed successfully. The information is used for statistics and to improve the installer. It includes the computer name, the Windows user name, the date and time, and the installation status. Example:
     </td>
     <td style="width: 50%; vertical-align: top;">
-     Nscan solo envía información al desarrollador para confirmar que la instalación finalizó correctamente. Esta información sirve para elaborar estadísticas y mejorar el instalador. No incluye datos personales. Ejemplo:
+     Nscan solo envía información al desarrollador para confirmar que la instalación finalizó correctamente. Esta información sirve para elaborar estadísticas y mejorar el instalador. Incluye el nombre del equipo, el usuario de Windows, la fecha y la hora, y el estado de la instalación. Ejemplo:
     </td>
   </tr>
 </table>
@@ -323,10 +323,10 @@ sudo ./nreport.sh
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      <strong>Nreport can run on Linux with the same scan modes:</strong><br><br> 1. <code>LAN Scan</code><br> 2. <code>Advanced LAN Scan</code><br> 3. <code>IP/Host Scan</code> <br><br> Nreport saves reports in <code>/home/&lt;local_user&gt;/Report</code>. It selects the non-root account with the lowest eligible UID, an interactive shell and membership in <code>sudo</code>.<br> Each report includes a timestamp with the date and time of the scan. <br><br> Intermediate <code>.xml</code>/<code>.nmap</code>/<code>.gnmap</code> files are deleted after each scan; only the final HTML report is kept. The report is never opened automatically in a browser.
+      <strong>Nreport can run on Linux with the same scan modes:</strong><br><br> 1. <code>LAN Scan</code><br> 2. <code>Advanced LAN Scan</code><br> 3. <code>IP/Host Scan</code> <br><br> Nreport saves reports in <code>/home/&lt;local_user&gt;/Report</code>. It selects the non-root account with the lowest eligible UID, an interactive shell and membership in <code>sudo</code>.<br> Each report includes a timestamp with the date and time of the scan. <br><br> Intermediate <code>.xml</code>/<code>.nmap</code>/<code>.gnmap</code> files are deleted after each scan; only the final HTML report is kept. The report is never opened automatically in a browser. <br><br> On Linux, options 2 and 3 use <code>--host-timeout 30m</code>. The limit applies to each host, not to the whole LAN scan. A <code>WARNING</code> shows it before the scan starts. If a host exceeds it, the report marks it as <code>INCOMPLETE: time limit reached</code> and the summary shows <code>Incomplete Hosts</code>. The ports of that host are unknown, not closed.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      <strong>Nreport puede ejecutarse en Linux con los mismos modos de escaneo:</strong><br><br> 1. <code>LAN Scan</code><br> 2. <code>Advanced LAN Scan</code><br> 3. <code>IP/Host Scan</code> <br><br> Nreport guarda los informes en <code>/home/&lt;local_user&gt;/Report</code>. Selecciona la cuenta sin privilegios con el menor UID elegible, shell interactivo y pertenencia a <code>sudo</code>.<br> Cada informe incluye la fecha y la hora en que se ejecutó el escaneo. <br><br> Los archivos intermedios <code>.xml</code>/<code>.nmap</code>/<code>.gnmap</code> se eliminan al terminar cada escaneo; solo queda el informe HTML final. El informe nunca se abre automáticamente en un navegador.
+      <strong>Nreport puede ejecutarse en Linux con los mismos modos de escaneo:</strong><br><br> 1. <code>LAN Scan</code><br> 2. <code>Advanced LAN Scan</code><br> 3. <code>IP/Host Scan</code> <br><br> Nreport guarda los informes en <code>/home/&lt;local_user&gt;/Report</code>. Selecciona la cuenta sin privilegios con el menor UID elegible, shell interactivo y pertenencia a <code>sudo</code>.<br> Cada informe incluye la fecha y la hora en que se ejecutó el escaneo. <br><br> Los archivos intermedios <code>.xml</code>/<code>.nmap</code>/<code>.gnmap</code> se eliminan al terminar cada escaneo; solo queda el informe HTML final. El informe nunca se abre automáticamente en un navegador. <br><br> En Linux, las opciones 2 y 3 usan <code>--host-timeout 30m</code>. El límite se aplica a cada equipo, no al escaneo completo de la LAN. Un <code>WARNING</code> lo muestra antes de empezar el escaneo. Si un equipo lo supera, el informe lo marca con <code>INCOMPLETE: time limit reached</code> y el resumen muestra <code>Incomplete Hosts</code>. Los puertos de ese equipo se desconocen; no están cerrados.
     </td>
   </tr>
 </table>
@@ -374,9 +374,9 @@ sudo ./nreport.sh
 - Apache2 with mod_php (not PHP-FPM — the vhost uses `SetHandler application/x-httpd-php`)
 - systemd, apache2, apache2-bin, apache2-data, apache2-doc, apache2-utils, libapache2-mod-php, php-cli, php-sqlite3, arp-scan, sqlite3, nmap, iproute2 (`ss`), logrotate, cron, procps, coreutils, findutils, util-linux, python3, zip, unzip, grep, diffutils, sed, libc-bin
 
-`nwatchsetup.sh --install` and `--update` install the missing ones. `--uninstall` never uninstalls APT packages: other projects and the system may share them.
+`nwatchsetup.sh --install` and `--update` install the missing ones. `--uninstall` shows a warning with everything that will be deleted, asks to proceed and then requires typing `YES` in uppercase. Any other answer cancels the whole uninstall. It never uninstalls APT packages: other projects and the system may share them.
 
-`nwatchsetup.sh --install` y `--update` instalan los que falten. `--uninstall` nunca desinstala paquetes APT, porque otros proyectos y el sistema pueden compartirlos.
+`nwatchsetup.sh --install` y `--update` instalan los que falten. `--uninstall` muestra una advertencia con todo lo que se eliminará, pide confirmar y luego exige escribir `YES` en mayúsculas. Cualquier otra respuesta cancela toda la desinstalación. Nunca desinstala paquetes APT, porque otros proyectos y el sistema pueden compartirlos.
 
 <table width="100%">
   <tr>
@@ -500,10 +500,10 @@ sudo bash nwatchsetup.sh
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      Project log: <code>/var/log/nwatch.log</code>. Installation and update configure weekly rotation in <code>/etc/logrotate.d/nwatch</code>, keeping seven previous files plus the active log. Compression starts on the next rotation. Empty logs are not rotated; missing logs are tolerated. The installer also sets <code>rotate 7</code> in <code>/etc/logrotate.d/apache2</code>, backing it up first. Squid keeps its own policy.
+      Project log: <code>/var/log/nwatch.log</code>. Installation and update configure weekly rotation in <code>/etc/logrotate.d/nwatch</code>, keeping seven previous files plus the active log. Compression starts on the next rotation. Empty logs are not rotated; missing logs are tolerated. The installer also sets <code>weekly</code> and <code>rotate 7</code> in <code>/etc/logrotate.d/apache2</code>, backing it up first. Squid keeps its own policy.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      Log del proyecto: <code>/var/log/nwatch.log</code>. La instalación y la actualización configuran rotación semanal en <code>/etc/logrotate.d/nwatch</code>. Se conservan siete archivos anteriores y el activo. La compresión comienza en la siguiente rotación. Los logs vacíos no se rotan; los ausentes se toleran. El instalador también fija <code>rotate 7</code> en <code>/etc/logrotate.d/apache2</code>, con respaldo previo. Squid conserva su propia política.
+      Log del proyecto: <code>/var/log/nwatch.log</code>. La instalación y la actualización configuran rotación semanal en <code>/etc/logrotate.d/nwatch</code>. Se conservan siete archivos anteriores y el activo. La compresión comienza en la siguiente rotación. Los logs vacíos no se rotan; los ausentes se toleran. El instalador también fija <code>weekly</code> y <code>rotate 7</code> en <code>/etc/logrotate.d/apache2</code>, con respaldo previo. Squid conserva su propia política.
     </td>
   </tr>
 </table>
@@ -718,7 +718,7 @@ sudo bash nwatchsetup.sh
 | Mode | Default | What it does | Poll method |
 |------|---------|---------------|-------------|
 | **Server** | ✅ yes | Watches this server's own listening TCP and UDP ports | `ss -tulnp` (reads the kernel's socket table directly — not a scan, includes the owning process when available) |
-| **Target** | no | Watches a single external host you choose | `nmap -Pn -sT -sU -F --host-timeout 60s` (top ~100 common TCP + UDP ports, skips host-discovery so a target dropping ICMP still gets scanned) every poll cycle |
+| **Target** | no | Watches a single external host you choose | `nmap -Pn -sT -sU -F -T4 --defeat-icmp-ratelimit --min-rtt-timeout 500ms --host-timeout 60s` (top ~100 common TCP + UDP ports, skips host-discovery so a target dropping ICMP still gets scanned) every poll cycle |
 
 ##### Switching Modes
 
@@ -733,6 +733,7 @@ sudo /var/www/nwatch/tools/nwatchports.sh --list
 | Clicking Apply (or running `--mode target`) writes the new mode or target to `ports_mode.conf`; it does not start a scan immediately. The background loop reads the change on its next cycle. It first completes any current cycle, then waits `PORT_POLL_INTERVAL` (30 seconds by default). The table may remain empty during that time. The browser's `Refresh: 15s` setting controls a separate poll of the database; it does not run the scan. | Al hacer clic en Apply (o ejecutar `--mode target`), se guarda el nuevo modo o destino en `ports_mode.conf`; el escaneo no comienza de inmediato. El ciclo en segundo plano lee el cambio al iniciar el siguiente ciclo. Primero termina el ciclo actual y después espera `PORT_POLL_INTERVAL` (30 segundos por defecto). Durante ese tiempo, la tabla puede aparecer vacía. El ajuste `Refresh: 15s` del navegador actualiza por separado los datos de la base de datos; no ejecuta el escaneo. |
 | **Display delay:** Add the remaining current cycle, the configured wait, the new scan, and the browser refresh interval. Nmap uses `--host-timeout 60s` for each target host; this does not bound the complete mode-switch delay. | **Demora de visualización:** Sume el ciclo actual pendiente, la espera configurada, el nuevo escaneo y el intervalo de actualización del navegador. Nmap utiliza `--host-timeout 60s` por host de destino; esto no limita la demora total del cambio de modo. |
 | **ICMP is not required (Target mode).** The scan uses `-Pn`, which skips host discovery and ping. The target's firewall does not need to allow ICMP echo for port detection; TCP and UDP probes are sent directly. | **No se requiere ICMP (modo Target).** El escaneo usa `-Pn`, que omite el descubrimiento del host y el ping. El firewall del destino no necesita permitir ICMP echo para detectar sus puertos; los sondeos TCP y UDP se envían directamente. |
+| **Slow UDP services (Target mode).** Nmap waits at least 500 ms for each reply. A UDP service that answers later may not be detected and is shown as closed. | **Servicios UDP lentos (modo Target).** Nmap espera al menos 500 ms cada respuesta. Un servicio UDP que responda más tarde puede no detectarse y mostrarse como cerrado. |
 
 | Empty-table message | When it shows |
 |----------------------|---------------|
@@ -862,12 +863,20 @@ sudo /var/www/nwatch/tools/nwatchports.sh --list
 2026-10-28 15:35:24 INFO: nwatchsetup done
 ```
 
+## SCRIPT LOG DETAILS
 
-## Script log details / Detalles de logs de scripts
+---
 
-`/var/log/nreport.log` is cleared on every run and is not rotated. `nwatchsetup.log`, beside `nwatchsetup.sh`, is cleared when the installer starts. Both Nwatch daemons share `/var/log/nwatch.log`, owned by `root:root` with permissions `640`. Installation and update configure weekly rotation; uninstall removes `/etc/logrotate.d/nwatch`.
-
-`/var/log/nreport.log` se vacía en cada ejecución y no se rota. `nwatchsetup.log`, junto a `nwatchsetup.sh`, se vacía al iniciar el instalador. Ambos demonios Nwatch comparten `/var/log/nwatch.log`, con propietario `root:root` y permisos `640`. La instalación y actualización configuran rotación semanal; la desinstalación elimina `/etc/logrotate.d/nwatch`.
+<table width="100%">
+  <tr>
+    <td style="width: 50%; vertical-align: top;">
+      <code>/var/log/nreport.log</code> is cleared on every run and is not rotated. <code>nwatchsetup.log</code>, beside <code>nwatchsetup.sh</code>, is cleared when the installer starts. Both Nwatch daemons share <code>/var/log/nwatch.log</code>, owned by <code>root:root</code> with permissions <code>640</code>. Installation and update configure weekly rotation; uninstall removes <code>/etc/logrotate.d/nwatch</code>.
+    </td>
+    <td style="width: 50%; vertical-align: top;">
+      <code>/var/log/nreport.log</code> se vacía en cada ejecución y no se rota. <code>nwatchsetup.log</code>, junto a <code>nwatchsetup.sh</code>, se vacía al iniciar el instalador. Ambos demonios Nwatch comparten <code>/var/log/nwatch.log</code>, con propietario <code>root:root</code> y permisos <code>640</code>. La instalación y actualización configuran rotación semanal; la desinstalación elimina <code>/etc/logrotate.d/nwatch</code>.
+    </td>
+  </tr>
+</table>
 
 ## ⚠️ WARNING: NETWORK ACCESS
 

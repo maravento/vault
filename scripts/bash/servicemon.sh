@@ -595,12 +595,22 @@ AUTOREFRESH
 sub get_all_services {
     my @services;
     my $output = `systemctl list-unit-files --type=service --state=enabled --no-pager --no-legend 2>/dev/null`;
+    # systemd lists a template, not its enabled instances (wg-quick@wg0.service)
+    my %instances = map { m{([^/]+)$} ? ($1 => 1) : () }
+        glob('/etc/systemd/system/*.{wants,requires}/*@?*.service');
+    foreach my $instance (keys %instances) {
+        my $state = `systemctl is-enabled \Q$instance\E 2>/dev/null`;
+        $output .= "$instance enabled\n" if $state eq "enabled\n";
+    }
 
+    my %seen;
     foreach my $line (split(/\n/, $output)) {
         if ($line =~ /^(\S+\.service)\s+/) {
             my $service = $1;
+            next if $service =~ /\@\.service$/;
             next if $service =~ /^(NetworkManager-|cloud-|snap|getty@|nvidia-|podman-|systemd-|grub-|e2scrub|dmesg|gpu-manager|secureboot-|ua-|ubuntu-advantage)/;
             next if $service =~ /^(thermald|sssd|blueman-|anacron|libvirtd|nut-driver|samba-ad-dc|ssl-cert)\.service$/;
+            next if $seen{$service}++;
             push @services, $service;
         }
     }

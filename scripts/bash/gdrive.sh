@@ -36,7 +36,10 @@ command -v awk >/dev/null 2>&1 || { echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: aw
 
 # prevent overlapping runs
 script_lock="/var/lock/$(basename "$0" .sh).lock"
-exec 200>"$script_lock"
+if ! { exec 200>"$script_lock"; }; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot open $(basename "$script_lock") -abort" >&2
+    exit 1
+fi
 if ! flock -n 200; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: script $(basename "$0") is already running -abort" >&2
     exit 1
@@ -102,7 +105,7 @@ echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: using local user: $local_user"
 # VARIABLES
 # ------------------------------------------------------------------------------
 
-GD="/home/$local_user/gdrive"
+drive_dir="/home/$local_user/gdrive"
 
 # Reads the kernel mount table, so a mount whose process died also counts
 is_mounted() {
@@ -119,8 +122,8 @@ echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: gdrive start..."
 case "${1:-}" in
 --start)
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: mounting Google Drive..."
-    if is_mounted "$GD"; then
-        if [ ! -d "$GD" ]; then
+    if is_mounted "$drive_dir"; then
+        if [ ! -d "$drive_dir" ]; then
             echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: Google Drive mount is broken; run --stop first -abort" >&2
             exit 1
         fi
@@ -128,15 +131,15 @@ case "${1:-}" in
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: gdrive done"
         exit 0
     fi
-    if [ -e "$GD" ] && [ ! -d "$GD" ]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: $GD exists but is not a directory -abort" >&2
+    if [ -e "$drive_dir" ] && [ ! -d "$drive_dir" ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: $drive_dir exists but is not a directory -abort" >&2
         exit 1
     fi
-    if [ ! -d "$GD" ] && ! { mkdir -p "$GD" && chmod 755 "$GD"; }; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot create $(basename "$GD") folder -abort" >&2
+    if [ ! -d "$drive_dir" ] && ! { mkdir -p "$drive_dir" && chmod 755 "$drive_dir"; }; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot create $(basename "$drive_dir") folder -abort" >&2
         exit 1
     fi
-    if ! google-drive-ocamlfuse "$GD" 200>&-; then
+    if ! google-drive-ocamlfuse "$drive_dir" 200>&-; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot mount Google Drive -abort" >&2
         exit 1
     fi
@@ -146,12 +149,12 @@ case "${1:-}" in
     ;;
 --stop)
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: unmounting Google Drive..."
-    if ! is_mounted "$GD"; then
+    if ! is_mounted "$drive_dir"; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Google Drive not mounted -skip"
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: gdrive done"
         exit 0
     fi
-    if ! fusermount -u "$GD"; then
+    if ! fusermount -u "$drive_dir"; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot unmount Google Drive -abort" >&2
         exit 1
     fi

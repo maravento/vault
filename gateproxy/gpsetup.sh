@@ -27,13 +27,13 @@ fi
 # ------------------------------------------------------------------------------
 
 print_interfaces() {
-    local i iface_state
+    local iface_index iface_state
     echo ""
     echo "==== Available Network Interfaces ===="
-    for i in "${!iface_list[@]}"; do
-        iface_state=$(ip -br link show "${iface_list[$i]}" | awk '{print $2}')
-        printf " [%d] %s (%s)\n" "$((i+1))" "${iface_list[$i]}" "$iface_state"
-        describe_lan_ipv4 "${iface_list[$i]}"
+    for iface_index in "${!iface_list[@]}"; do
+        iface_state=$(ip -br link show "${iface_list[$iface_index]}" | awk '{print $2}')
+        printf " [%d] %s (%s)\n" "$((iface_index+1))" "${iface_list[$iface_index]}" "$iface_state"
+        describe_lan_ipv4 "${iface_list[$iface_index]}"
     done
 }
 
@@ -555,7 +555,7 @@ get_acl() {
         404|410)   log "BROKEN: $http_code $source_url"; return 1 ;;
         *)   log "HTTP_ERROR: $http_code $source_url"; return 1 ;;
     esac
-    if ! wget -q -c -N --timeout=15 --tries=1 "$source_url" -O "$target_file"; then
+    if ! wget -q --timeout=15 --tries=1 "$source_url" -O "$target_file"; then
         log "PARTIAL: $source_url"
         return 1
     fi
@@ -881,7 +881,7 @@ mkdir -p "$scr_root" &>/dev/null
 # Install the base system packages
 log "INFO: Check Dependencies..."
 
-pkgs='python3-yaml curl wget software-properties-common apt-transport-https aptitude net-tools plocate git git-gui gitk gist expect tcl-expect libnotify-bin gcc make perl bzip2 7zip rar unrar unzip zip unace cabextract arj zlib1g-dev tzdata tar coreutils dconf-editor python-is-python3 iproute2 util-linux-extra iptables kmod procps psmisc grep sed findutils cron'
+pkgs='python3-yaml python3-requests curl wget software-properties-common apt-transport-https aptitude net-tools plocate git git-gui gitk gist expect tcl-expect libnotify-bin gcc make perl bzip2 7zip rar unrar unzip zip unace cabextract arj zlib1g-dev tzdata tar coreutils dconf-editor python-is-python3 iproute2 util-linux-extra iptables kmod procps psmisc grep sed findutils cron libc-bin diffutils passwd'
 failure_message="cannot collect missing package names"
 missing=$(for wanted_pkg in $pkgs; do [[ "$(dpkg-query -W -f='${Status}' "$wanted_pkg" 2>/dev/null)" == *"ok installed"* ]] || echo "$wanted_pkg"; done)
 unavailable=""
@@ -1724,6 +1724,7 @@ failure_message="cannot write hosts"
 grep -q "ipv6.msftncsi.com" /etc/hosts || echo "$server_ip ipv6.msftncsi.com ipv6.msftconnecttest.com" | tee -a /etc/hosts >/dev/null
 
 # PHP
+# Install PHP and its Apache module, and apply the security settings
 failure_message="cannot install packages with apt"
 retry_cmd "install packages" apt install -y php libapache2-mod-php php-cli php-curl php-sqlite3 || { report_failure; exit 1; }
 
@@ -1922,7 +1923,7 @@ EOF
 failure_message="cannot set Squid logrotate permissions"
 chown root:root /etc/logrotate.d/squid
 chmod 644 /etc/logrotate.d/squid
-# Apache keeps 14 rotations by default; the projects keep 7
+# Apache rotates daily and keeps 14 by default; the projects, weekly and 7
 if [ -f /etc/logrotate.d/apache2 ]; then
     failure_message="cannot back up Apache logrotate settings"
     cp -f /etc/logrotate.d/apache2 /etc/logrotate.d/apache2.bak
@@ -1930,7 +1931,7 @@ fi
 failure_message="cannot write Apache logrotate settings"
 cat > /etc/logrotate.d/apache2 <<'EOF'
 /var/log/apache2/*.log {
-    daily
+    weekly
     rotate 7
     compress
     delaycompress
@@ -1985,7 +1986,7 @@ systemctl stop webmin.service 2>/dev/null || true
 /usr/share/webmin/install-module.pl "$gp_path/conf/webmin/text-editor.wbm" || warn "text-editor module install failed -alert"
 find "$acl_mac_path" -maxdepth 1 -type f | tee /etc/webmin/text-editor/files &>/dev/null || true
 # List of modules to install
-for module in servicemon netplanmgr; do
+for module in servicemon nic; do
     log "INFO: Installing $module module..."
     if retry_cmd "download helper script" wget -q -O "$gp_path/${module}.sh" --timeout=15 --tries=1 "https://raw.githubusercontent.com/maravento/vault/refs/heads/master/scripts/bash/${module}.sh"; then
         log "SAVED: ${module}.sh"

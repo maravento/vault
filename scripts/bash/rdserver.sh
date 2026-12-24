@@ -142,7 +142,7 @@ hbbr_unit="/lib/systemd/system/rustdesk-hbbr.service"
 
 # dependencies (network checks, before the menu)
 net_checked=0
-for dep in iproute2 libc-bin coreutils grep sed wget curl jq lsof; do
+for dep in iproute2 libc-bin coreutils util-linux passwd grep sed wget curl jq lsof; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         if [ "$net_checked" -eq 0 ]; then
             if ! command -v ip >/dev/null 2>&1; then

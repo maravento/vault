@@ -158,12 +158,12 @@ chown "$local_user:$local_user" "$report_dir"
 chmod 0755 "$report_dir"
 
 # Private temp directory -- isolated from /tmp symlink attacks
-SCRIPT_TMPDIR=$(mktemp -d)
-trap 'rm -rf "$SCRIPT_TMPDIR"' EXIT
+script_tmpdir=$(mktemp -d)
+trap 'rm -rf "$script_tmpdir"' EXIT
 
 # dependencies; missing ones are installed
 net_checked=0
-for dep in nmap xsltproc iproute2 util-linux grep sed coreutils; do
+for dep in nmap xsltproc iproute2 util-linux libc-bin grep sed coreutils; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         if [ "$net_checked" -eq 0 ]; then
             if ! command -v ip >/dev/null 2>&1; then
@@ -293,6 +293,12 @@ create_custom_xsl() {
         <strong>Open Ports</strong>
         <span><xsl:value-of select="count(nmaprun/host/ports/port[state[@state='open']])"/></span>
       </div>
+      <xsl:if test="nmaprun/host[@timedout='true']">
+        <div class="summary-item">
+          <strong>Incomplete Hosts</strong>
+          <span><xsl:value-of select="count(nmaprun/host[@timedout='true'])"/></span>
+        </div>
+      </xsl:if>
       <div class="summary-item">
         <strong>Duration</strong>
         <span><xsl:value-of select="format-number(nmaprun/runstats/finished/@elapsed, '#.##')"/>s</span>
@@ -345,6 +351,13 @@ create_custom_xsl() {
                     </xsl:otherwise>
                   </xsl:choose>
                 </div>
+
+                <xsl:if test="@timedout='true'">
+                  <div class="info-item">
+                    <strong>Scan:</strong>
+                    <span class="badge badge-warning">INCOMPLETE: time limit reached</span>
+                  </div>
+                </xsl:if>
 
                 <xsl:if test="address[@addrtype='mac']">
                   <div class="info-item">
@@ -469,12 +482,12 @@ XSLEOF
 show_spinner_for_pid() {
     local pid=$1
     local spin='|/-\\'
-    local i=0
+    local spinner_index=0
     local exit_code
     printf "Working..."
     while kill -0 "$pid" 2>/dev/null; do
-        i=$(( (i+1) %4 ))
-        printf "\rWorking... %s" "${spin:$i:1}"
+        spinner_index=$(( (spinner_index+1) %4 ))
+        printf "\rWorking... %s" "${spin:$spinner_index:1}"
         sleep 0.2
     done
     if wait "$pid"; then
@@ -493,8 +506,8 @@ show_spinner_for_pid() {
 xml_to_html() (
     local xml="$1"
     local html="$2"
-    local xsl="$SCRIPT_TMPDIR/nreport-custom.xsl"
-    local xsl_error="$SCRIPT_TMPDIR/xsltproc_error.log"
+    local xsl="$script_tmpdir/nreport-custom.xsl"
+    local xsl_error="$script_tmpdir/xsltproc_error.log"
     local default_xsl="/usr/share/nmap/nmap.xsl"
 
     log "INFO: Converting XML to HTML: $xml -> $html"
@@ -640,7 +653,7 @@ finalize_html_report() {
 
 select_lan_interface() {
     local -a ifaces
-    local i choice addrs
+    local iface_index choice addrs
     mapfile -t ifaces < <(list_ipv4_ifaces)
     if [ "${#ifaces[@]}" -eq 0 ]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: no active interface with global IPv4 -abort" >&2
@@ -652,9 +665,9 @@ select_lan_interface() {
     fi
     echo "" >&2
     echo "==== Available LAN Interfaces ====" >&2
-    for i in "${!ifaces[@]}"; do
-        addrs=$(ip -4 -o addr show dev "${ifaces[$i]}" scope global | awk '{print $4}' | paste -sd' ')
-        printf ' [%d] %s (UP, %s)\n' "$((i+1))" "${ifaces[$i]}" "$addrs" >&2
+    for iface_index in "${!ifaces[@]}"; do
+        addrs=$(ip -4 -o addr show dev "${ifaces[$iface_index]}" scope global | awk '{print $4}' | paste -sd' ')
+        printf ' [%d] %s (UP, %s)\n' "$((iface_index+1))" "${ifaces[$iface_index]}" "$addrs" >&2
     done
     while true; do
         read -r -p "Select LAN Interface [1-${#ifaces[@]}]: " choice || {
@@ -672,7 +685,7 @@ select_lan_interface() {
 }
 
 select_lan_address() {
-    local iface="$1" choice i
+    local iface="$1" choice address_index
     local -a addresses
     mapfile -t addresses < <(ip -4 -o addr show dev "$iface" scope global | awk '{print $4}')
     if [ "${#addresses[@]}" -eq 0 ]; then
@@ -685,8 +698,8 @@ select_lan_address() {
     fi
     echo "" >&2
     echo "==== Available LAN IPv4 Addresses ====" >&2
-    for i in "${!addresses[@]}"; do
-        printf ' [%d] %s\n' "$((i+1))" "${addresses[$i]}" >&2
+    for address_index in "${!addresses[@]}"; do
+        printf ' [%d] %s\n' "$((address_index+1))" "${addresses[$address_index]}" >&2
     done
     while true; do
         read -r -p "Select LAN IPv4 [1-${#addresses[@]}]: " choice || {
@@ -708,9 +721,9 @@ UH_UINT='^(0|[1-9][0-9]*)$'
 # Select the scan interface and its actual IPv4 prefix.
 select_interface() {
     select_lan_interface || exit 1
-    SEL_IFACE="$lan_iface_answer"
-    select_lan_address "$SEL_IFACE" || exit 1
-    SEL_NET="$lan_cidr_answer"
+    selected_iface="$lan_iface_answer"
+    select_lan_address "$selected_iface" || exit 1
+    selected_net="$lan_cidr_answer"
 }
 
 log "INFO: nreport start..."
@@ -720,7 +733,7 @@ log "INFO: nreport start..."
 # ------------------------------------------------------------------------------
 
 # Display the available actions and read the selected option
-TS=$(timestamp)
+report_stamp=$(timestamp)
 echo ""
 echo "==== N Report - Network Scanner ===="
 echo "1) LAN Scan"
@@ -740,58 +753,58 @@ case "$opt" in
         # Option 1: LAN Scan => scan_TIMESTAMP.html
         log "INFO: === Option 1: LAN Scan ==="
         select_interface
-        iface="$SEL_IFACE"
-        net="$SEL_NET"
+        iface="$selected_iface"
+        net="$selected_net"
         log "INFO: Using network: $net on $iface"
-        xml_file="${report_dir}/scan_${TS}.xml"
-        html_file="${report_dir}/scan_${TS}.html"
+        xml_file="${report_dir}/scan_${report_stamp}.xml"
+        html_file="${report_dir}/scan_${report_stamp}.html"
 
         log "INFO: Starting LAN Scan on $net"
 
         # Run nmap in background
-        nmap -sS -T4 -F -sV "$net" -oX "$xml_file" > "$SCRIPT_TMPDIR/nmap_out" 2>&1 &
+        nmap -sS -T4 -F -sV "$net" -oX "$xml_file" > "$script_tmpdir/nmap_out" 2>&1 &
         pid=$!
         show_spinner_for_pid "$pid"
 
         # Convert and finalize
         xml_to_html "$xml_file" "$html_file" || { log "ERROR: Failed to convert XML to HTML -abort"; exit 1; }
         finalize_html_report "$html_file"
-        cleanup_intermediate_files "${report_dir}/scan_${TS}"
+        cleanup_intermediate_files "${report_dir}/scan_${report_stamp}"
         ;;
 
     2)
         # Option 2: Advanced LAN Scan => scan_deep_TIMESTAMP.html
         log "INFO: === Option 2: Advanced LAN Scan ==="
         select_interface
-        iface="$SEL_IFACE"
-        net="$SEL_NET"
+        iface="$selected_iface"
+        net="$selected_net"
         log "INFO: Using network: $net on $iface"
-        xml_file="${report_dir}/scan_deep_${TS}.xml"
-        html_file="${report_dir}/scan_deep_${TS}.html"
+        xml_file="${report_dir}/scan_deep_${report_stamp}.xml"
+        html_file="${report_dir}/scan_deep_${report_stamp}.html"
 
         log "INFO: Starting Advanced LAN Scan on $net"
-        log "INFO: This may take several minutes..."
+        log "WARNING: this scan can take up to 30 minutes per host -alert"
 
         # Run nmap in background
-        nmap -sS -T4 -p- -sV -sC --max-retries 3 --host-timeout 5m "$net" -oX "$xml_file" > "$SCRIPT_TMPDIR/nmap_out" 2>&1 &
+        nmap -sS -T4 -p- -sV -sC --max-retries 3 --host-timeout 30m "$net" -oX "$xml_file" > "$script_tmpdir/nmap_out" 2>&1 &
         pid=$!
         show_spinner_for_pid "$pid"
 
         # Convert and finalize
         xml_to_html "$xml_file" "$html_file" || { log "ERROR: Failed to convert XML to HTML -abort"; exit 1; }
         finalize_html_report "$html_file"
-        cleanup_intermediate_files "${report_dir}/scan_deep_${TS}"
+        cleanup_intermediate_files "${report_dir}/scan_deep_${report_stamp}"
         ;;
 
     3)
         # Option 3: IP/Host Scan => scan_ip_TIMESTAMP.html
         log "INFO: === Option 3: IP/Host Scan ==="
         select_interface
-        iface="$SEL_IFACE"
-        net="$SEL_NET"
+        iface="$selected_iface"
+        net="$selected_net"
         log "INFO: Discovering active hosts on $net ..."
         echo ""
-        nmap -sn "$net" 2>/dev/null | awk '/report for/{ip=$5} /MAC/{printf " %-18s %s %s %s\n", ip, $3, $4, $5}' | sort -t. -k4 -n
+        nmap -sn "$net" 2>/dev/null | awk '/report for/{ip=$NF; gsub(/[()]/, "", ip); name=(NF > 5 ? $5 : "")} /MAC/{printf " %-18s %s %s %s %s\n", ip, $3, $4, $5, name}' | sort -t. -k4 -n
         echo ""
         while true; do
             read -rp "Target IP or hostname: " target
@@ -807,20 +820,20 @@ case "$opt" in
             exit 1
         fi
 
-        base="${report_dir}/scan_ip_${TS}"
+        base="${report_dir}/scan_ip_${report_stamp}"
         xml_file="${base}.xml"
-        html_file="${report_dir}/scan_ip_${TS}.html"
+        html_file="${report_dir}/scan_ip_${report_stamp}.html"
 
         log "INFO: Starting IP/Host Scan on: $target"
         log "INFO: all ports, with vulnerability detection"
-        log "INFO: May take 20-30 minutes..."
+        log "WARNING: this scan can take up to 30 minutes per host -alert"
 
         # Full scan: all 65535 ports, OS detection, version intensity, vuln scripts and traceroute
         nmap -Pn -sS -T4 -p- -sV --version-intensity 8 -sC -O \
              --script vuln --traceroute \
              -oA "$base" \
-             --max-retries 3 --host-timeout 10m \
-             "$target" > "$SCRIPT_TMPDIR/nmap_out" 2>&1 &
+             --max-retries 3 --host-timeout 30m \
+             "$target" > "$script_tmpdir/nmap_out" 2>&1 &
         pid=$!
         show_spinner_for_pid "$pid"
 
@@ -848,7 +861,7 @@ case "$opt" in
                 log "INFO: nreport done"
                 exit 0
             else
-                cp -f "$SCRIPT_TMPDIR/nmap_out" "${base}_nmap_out.log" 2>/dev/null || true
+                cp -f "$script_tmpdir/nmap_out" "${base}_nmap_out.log" 2>/dev/null || true
                 log "ERROR: no nmap output found -abort"
                 exit 1
             fi

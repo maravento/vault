@@ -271,7 +271,15 @@ retry_cmd() {
     done
 }
 
+# Refresh the package lists once per run, before the first installation
+refresh_packages() {
+    [ -z "${lists_refreshed:-}" ] || return 0
+    lists_refreshed=1
+    retry_cmd "update package lists" apt-get -qq update || log "WARNING: cannot update package lists -alert"
+}
+
 # UPDATE CHECKS
+# Check the files before an update, pause cron and services, and resume them
 update_error() {
     if declare -F err >/dev/null; then
         err "$* -abort"
@@ -663,6 +671,7 @@ install_deps() {
     (( ${#missing_pkgs[@]} == 0 )) && return 0
     check_ipv4_interfaces
     check_internet
+    refresh_packages
     if ! retry_cmd "install packages" env DEBIAN_FRONTEND=noninteractive apt-get -qq install -y "${missing_pkgs[@]}"; then
         # name only the packages apt cannot install
         for dep_pkg in "${missing_pkgs[@]}"; do
@@ -790,9 +799,9 @@ list_candidate_interfaces() {
 }
 
 print_candidate_interfaces() {
-    local i
-    for i in "${!candidate_names[@]}"; do
-        printf ' [%d] %s (UP, %s)\n' "$((i + 1))" "${candidate_names[$i]}" "${candidate_addrs[$i]}"
+    local candidate_index
+    for candidate_index in "${!candidate_names[@]}"; do
+        printf ' [%d] %s (UP, %s)\n' "$((candidate_index + 1))" "${candidate_names[$candidate_index]}" "${candidate_addrs[$candidate_index]}"
     done
 }
 
@@ -1002,7 +1011,7 @@ add_reboot_cron() {
 }
 
 # APACHE LOGROTATE
-# Apache keeps 14 rotations by default; the projects keep 7
+# Apache rotates daily and keeps 14 by default; the projects, weekly and 7
 set_apache_logrotate() {
     local apache_rotate="/etc/logrotate.d/apache2"
     # Replaced, not edited; the package rotation and reload are kept.
@@ -1012,7 +1021,7 @@ set_apache_logrotate() {
     fi
     if ! cat > "$apache_rotate" <<'EOF'
 /var/log/apache2/*.log {
-    daily
+    weekly
     rotate 7
     compress
     delaycompress
@@ -1108,6 +1117,7 @@ do_install() {
     install_deps "${script_packages[@]}"
     install_deps "${apache_packages[@]}"
     # apache2-doc breaks after apache2 installs or upgrades; reinstall it always
+    refresh_packages
     if ! retry_cmd "install packages" env DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --reinstall apache2-doc; then
         log "ERROR: cannot reinstall apache2-doc -abort"
         exit 1
@@ -1322,6 +1332,7 @@ do_update() {
     install_deps
     if [ "$apache_missing" = yes ]; then
         # apache2-doc breaks after apache2 installs or upgrades
+        refresh_packages
         retry_cmd "install packages" env DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --reinstall apache2-doc \
             || { log "ERROR: cannot reinstall apache2-doc -abort"; exit 1; }
     fi
@@ -1372,14 +1383,25 @@ do_update() {
 
 # Remove the installed project files and configuration
 do_uninstall() {
-    # Confirm before the rm -rf below (interactive runs only)
-    if [ -t 0 ]; then
-        local confirm
-        read -r -p "This will permanently remove NWatch and its data (LAN/port history). Continue? (y/N): " confirm
-        case "$confirm" in
-            [Yy]|[Yy][Ee][Ss]) ;;
-            *) log "INFO: Aborted by user"; log "INFO: nwatchsetup done"; exit 0 ;;
-        esac
+    local confirm
+    echo "This will permanently remove:"
+    echo "- $nwatch_www: web panel, tools and LAN/port history"
+    echo "- $nwatch_etc: settings"
+    echo "- Apache site, cron entries and project logs"
+    echo "A backup is taken with nwatchbk.sh before anything is removed"
+    echo "/etc/bak is NOT touched"
+    echo "Package dependencies are NOT removed"
+    read -r -p "Proceed with uninstall? This cannot be undone. [y/N]: " confirm || confirm=""
+    case "$confirm" in
+        [Yy]|[Yy][Ee][Ss]) ;;
+        *) log "INFO: Aborted by user"; log "INFO: nwatchsetup done"; exit 0 ;;
+    esac
+    echo "Final confirmation required"
+    read -r -p "Type word YES (uppercase) to remove nwatch: " confirm || confirm=""
+    if [[ "$confirm" != YES ]]; then
+        log "INFO: Aborted by user"
+        log "INFO: nwatchsetup done"
+        exit 0
     fi
 
     if [ -x "$nwatch_tools/nwatchbk.sh" ]; then

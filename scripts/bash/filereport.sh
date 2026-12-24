@@ -217,11 +217,11 @@ total_bytes=$(awk -F'\t' '{s+=$1} END{printf "%.0f", s+0}' "$scan_list")
 # HTML-escape a value that goes into element content.
 awk_esc='function esc(s) { gsub(/&/, "\\&amp;", s); gsub(/</, "\\&lt;", s); gsub(/>/, "\\&gt;", s); return s }'
 html_escape() {
-    local s="$1"
-    s="${s//&/\&amp;}"
-    s="${s//</\&lt;}"
-    s="${s//>/\&gt;}"
-    printf '%s' "$s"
+    local escaped_text="$1"
+    escaped_text="${escaped_text//&/\&amp;}"
+    escaped_text="${escaped_text//</\&lt;}"
+    escaped_text="${escaped_text//>/\&gt;}"
+    printf '%s' "$escaped_text"
 }
 
 row_ext=$(awk -F'\t' '

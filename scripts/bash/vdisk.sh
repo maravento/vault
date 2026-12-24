@@ -275,6 +275,12 @@ create_img() {
     trap - EXIT INT TERM
 }
 
+# FAT keeps no owner or mode: prints the mount options that set them
+fat_options() {
+    [ "$(blkid -p -o value -s TYPE "$1")" = vfat ] || return 0
+    printf ',uid=%s,gid=%s,umask=0027' "$(id -u "$local_user")" "$(id -g "$local_user")"
+}
+
 # removes only the kpartx resources that this run created
 kpartx_cleanup() {
     local map before
@@ -315,7 +321,7 @@ mount_img() {
         1)
             # mount .img
             echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Mounting VHD-IMG..."
-            mount -o loop,rw,sync "$myimg" "$mountpoint"
+            mount -o "loop,rw,sync$(fat_options "$myimg")" "$myimg" "$mountpoint" 200>&-
             mount_rc=$?
             if [ "$mount_rc" -eq 0 ]; then
                 chown -R "$local_user": "$mountpoint"
@@ -395,7 +401,7 @@ mount_img_kpartx() {
             else
                 kpartx_abort "no VHD-IMG device found to mount"
             fi
-            mount "$mount_dev" "$mountpoint"
+            mount -o "rw$(fat_options "$mount_dev")" "$mount_dev" "$mountpoint" 200>&-
             mount_rc=$?
             if [ "$mount_rc" -eq 0 ]; then
                 chown -R "$local_user": "$mountpoint"

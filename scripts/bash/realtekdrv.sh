@@ -223,13 +223,13 @@ save_state() {
 # Recovers drivers, block and package, network first, and exits with error
 abort_change() {
     local address driver
-    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: $1 -alert" >&2
+    echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: $1 -alert"
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: recovering the previous state..."
 
     while read -r address driver; do
         [ "$driver" = "none" ] || modprobe "$driver"
         if ! bind_nic "$address" "$driver"; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: $address is not using $driver -alert" >&2
+            echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: $address is not using $driver -alert"
         fi
     done <<< "$nics_before"
 
@@ -242,12 +242,12 @@ abort_change() {
     if [ -n "$new_package" ]; then
         modprobe -r "${new_package%-dkms}" 2>/dev/null
         if ! apt-get purge -y "$new_package"; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot remove $new_package -alert" >&2
+            echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: cannot remove $new_package -alert"
         fi
     fi
 
     if ! update_boot; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot update initramfs -alert" >&2
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: cannot update initramfs -alert"
     fi
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: driver not changed -abort" >&2
     exit 1

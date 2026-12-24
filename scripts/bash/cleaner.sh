@@ -146,8 +146,8 @@ start=$(date +%s)
 search_path="${1:-/}"
 
 deleted_count=0
-while IFS= read -r -d '' f; do
-    if rm -f "$f" 2>>/var/log/cleaner.log; then
+while IFS= read -r -d '' junk_file; do
+    if rm -f "$junk_file" 2>>/var/log/cleaner.log; then
         deleted_count=$((deleted_count + 1))
     fi
 done < <(find "$search_path" -regextype posix-egrep \

@@ -286,6 +286,7 @@ Type=forking
 ExecStart=/usr/bin/x11vnc -display ${display_num} -auth ${xauth_path} -rfbauth ${vnc_passwd} -forever -shared -bg -repeat -noxrecord -noxfixes -o ${x11vnc_log_file}
 ExecStop=/usr/bin/pkill -x x11vnc
 Restart=on-failure
+RestartSec=5
 User=root
 
 [Install]

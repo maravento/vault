@@ -135,7 +135,7 @@ fi
 
 # dependencies
 net_checked=0
-for dep in iproute2 util-linux libc-bin coreutils sed iptables; do
+for dep in iproute2 util-linux libc-bin coreutils sed iptables kmod procps; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep" 2>/dev/null)" != *"ok installed"* ]]; then
         if [ "$net_checked" -eq 0 ]; then
             if ! command -v ip >/dev/null 2>&1; then
@@ -257,8 +257,8 @@ Address = 10.0.0.1/24
 #SaveConfig = true
 ListenPort = 51820
 PrivateKey = $server_private_key
-PostUp = iptables -I FORWARD -i wg0 -j ACCEPT; iptables -t nat -I POSTROUTING -o $public_eth -j MASQUERADE
-PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -t nat -D POSTROUTING -o $public_eth -j MASQUERADE
+PostUp = iptables -I FORWARD -i wg0 -j ACCEPT; iptables -I FORWARD -o wg0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT; iptables -t nat -I POSTROUTING -o $public_eth -j MASQUERADE
+PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -D FORWARD -o wg0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT; iptables -t nat -D POSTROUTING -o $public_eth -j MASQUERADE
 
 # This is an example. Each client should add their own public key and IP address.
 # Uncomment these lines for clients and replace the values

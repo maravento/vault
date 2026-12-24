@@ -1,0 +1,2 @@
+# external IPs that suridata.sh never blocks, whatever the signature.
+# One IPv4 per line, no ranges; the administrator curates the list.

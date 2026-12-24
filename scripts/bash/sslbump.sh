@@ -110,7 +110,8 @@ check_internet() {
 # VARIABLES
 # ------------------------------------------------------------------------------
 
-CA_CERT_D=/usr/local/share/ca-certificates
+cacert_dir=/usr/local/share/ca-certificates
+ssldb_dir=/var/spool/squid/ssl_db
 
 # ------------------------------------------------------------------------------
 # FUNCTIONS
@@ -179,6 +180,24 @@ install_squid_openssl() {
     }
 }
 
+# Function: Create the certificate database
+init_ssl_db() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Initializing SSL certificate database..."
+    rm -rf "$ssldb_dir"
+    /usr/lib/squid/security_file_certgen -c -s "$ssldb_dir" -M 4MB || {
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot initialize Squid SSL database -abort" >&2
+        exit 1
+    }
+    if ! chown -R proxy:proxy "$ssldb_dir"; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot set ssl_db owner and group -abort" >&2
+        exit 1
+    fi
+    if ! chmod 700 "$ssldb_dir"; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot set ssl_db permissions -abort" >&2
+        exit 1
+    fi
+}
+
 # Function: Configure SSL-Bump
 ssl_bump_setup() {
     if [ ! -f /usr/lib/squid/security_file_certgen ] ||
@@ -187,13 +206,18 @@ ssl_bump_setup() {
         exit 1
     fi
 
-    CERT_D=/etc/squid/cert
-    CERT=$CERT_D/squid_proxyCA.pem
-    mkdir -p "$CERT_D"
-    if [ -f "$CERT" ]; then
+    cert_dir=/etc/squid/cert
+    cert_file=$cert_dir/squid_proxyCA.pem
+    mkdir -p "$cert_dir"
+    if [ -f "$cert_file" ]; then
         read -rp "Squid CA already exists; clients that trust it must import the new one. Regenerate it? [y/N]: " regen_ca
         if ! [[ "$regen_ca" =~ ^[Yy]$ ]]; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: keeping the current Squid CA and ssl_db -skip"
+            if [ -d "$ssldb_dir/certs" ] && [ -f "$ssldb_dir/index.txt" ] && [ -f "$ssldb_dir/size" ]; then
+                echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: keeping the current Squid CA and ssl_db -skip"
+            else
+                echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: keeping the current Squid CA -skip"
+                init_ssl_db
+            fi
             return 0
         fi
     fi
@@ -201,35 +225,35 @@ ssl_bump_setup() {
     local tmp_cert=""
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Generating SSL certificate..."
     umask 077
-    if ! { tmp_cert="$(mktemp "${CERT}.XXXXXX")" &&
+    if ! { tmp_cert="$(mktemp "${cert_file}.XXXXXX")" &&
         openssl req -new -newkey rsa:4096 -sha256 -days 365 -nodes -x509 \
             -keyout "$tmp_cert" -out "$tmp_cert" &&
-        mv -fT -- "$tmp_cert" "$CERT"; }; then
+        mv -fT -- "$tmp_cert" "$cert_file"; }; then
         rm -f -- "$tmp_cert"
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot generate Squid CA certificate -abort" >&2
         exit 1
     fi
 
-    if ! chown -R proxy:proxy "$CERT_D"; then
+    if ! chown -R proxy:proxy "$cert_dir"; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot set Squid cert owner and group -abort" >&2
         exit 1
     fi
-    if ! chmod 0400 "$CERT"; then
+    if ! chmod 0400 "$cert_file"; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot set squid_proxyCA.pem permissions -abort" >&2
         exit 1
     fi
 
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Adding certificate to system..."
-    CA_CERT_D=/usr/local/share/ca-certificates
-    mkdir -p "$CA_CERT_D"
-    local crt="$CA_CERT_D/squid_proxyCA.crt" tmp_dir
+    cacert_dir=/usr/local/share/ca-certificates
+    mkdir -p "$cacert_dir"
+    local crt="$cacert_dir/squid_proxyCA.crt" tmp_dir
     tmp_dir="$(mktemp -d "${crt}.XXXXXX")" || {
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot prepare Squid CA export -abort" >&2
         exit 1
     }
     if { [ ! -e "$crt" ] ||
         cp --attributes-only -p -- "$crt" "$tmp_dir/cert"; } &&
-        openssl x509 -inform PEM -in "$CERT" -out "$tmp_dir/cert" &&
+        openssl x509 -inform PEM -in "$cert_file" -out "$tmp_dir/cert" &&
         chmod 0644 -- "$tmp_dir/cert" &&
         mv -fT -- "$tmp_dir/cert" "$crt"; then
         rmdir -- "$tmp_dir"
@@ -244,21 +268,7 @@ ssl_bump_setup() {
         exit 1
     }
 
-    SSL_DB=/var/spool/squid/ssl_db
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Initializing SSL certificate database..."
-    rm -rf "$SSL_DB"
-    /usr/lib/squid/security_file_certgen -c -s "$SSL_DB" -M 4MB || {
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot initialize Squid SSL database -abort" >&2
-        exit 1
-    }
-    if ! chown -R proxy:proxy "$SSL_DB"; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot set ssl_db owner and group -abort" >&2
-        exit 1
-    fi
-    if ! chmod 700 "$SSL_DB"; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot set ssl_db permissions -abort" >&2
-        exit 1
-    fi
+    init_ssl_db
 }
 
 # ------------------------------------------------------------------------------

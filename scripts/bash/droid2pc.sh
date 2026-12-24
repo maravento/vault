@@ -64,7 +64,7 @@ show_info() {
     zenity --info --title="droid2pc" --text="$1" --timeout=5 2>/dev/null
 }
 
-PIDFILE="/run/user/$(id -u)/scrcpy.pid"
+pid_file="/run/user/$(id -u)/scrcpy.pid"
 
 check_device() {
     adb start-server > /dev/null 2>&1 200>&-
@@ -77,7 +77,10 @@ start() {
     # prevent overlapping runs
     script_lock="/var/lock/$(basename "$0" .sh).lock"
     (umask 077; : >> "$script_lock")
-    exec 200>"$script_lock"
+    if ! { exec 200>"$script_lock"; }; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot open $(basename "$script_lock") -abort" >&2
+        exit 1
+    fi
     if ! flock -n 200; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: script $(basename "$0") is already running -abort" >&2
         exit 1
@@ -89,26 +92,26 @@ start() {
     fi
     nohup scrcpy --max-size 1024 > /dev/null 2>&1 200>&- &
     local new_pid=$!
-    echo "$new_pid" > "$PIDFILE"
+    echo "$new_pid" > "$pid_file"
     sleep 1
     if kill -0 "$new_pid" 2>/dev/null; then
         show_info "scrcpy started successfully (PID: $new_pid)"
     else
-        rm -f "$PIDFILE"
+        rm -f "$pid_file"
         show_error "scrcpy failed to start.\n\nCheck that your Android device is connected and USB debugging is enabled."
     fi
 }
 
 stop() {
-    if [ -f "$PIDFILE" ]; then
+    if [ -f "$pid_file" ]; then
         local pid
-        pid=$(cat "$PIDFILE")
+        pid=$(cat "$pid_file")
         if _pid_is_scrcpy "$pid"; then
             kill "$pid" 2>/dev/null
             sleep 1
             _pid_is_scrcpy "$pid" && kill -9 "$pid" 2>/dev/null
         fi
-        rm -f "$PIDFILE"
+        rm -f "$pid_file"
         show_info "scrcpy stopped."
     else
         pkill -x scrcpy 2>/dev/null

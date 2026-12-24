@@ -184,7 +184,8 @@ conf_dir="/etc/suricata"
 conf_data_dir="$conf_dir/data"
 suridata_env="$conf_data_dir/suridata.env"
 conf_acl_dir="$conf_dir/acl"
-out_file="$conf_acl_dir/suridata.txt"
+out_file="$conf_acl_dir/blocksuri.txt"
+allow_file="$conf_acl_dir/allowsuri.txt"
 state_dir="/var/lib/suricata"
 log_dir="/var/log/suricata"
 project_log="/var/log/suridata.log"
@@ -203,7 +204,7 @@ evebox_repo="https://evebox.org/files/debian stable main"
 
 # the files this project owns, copied as a block
 project_scripts=(suridataenv.sh suridata.sh suricataupdate.sh suricataclean.sh suribk.sh)
-project_data=(drop.conf disable.conf suridata.txt)
+project_data=(drop.conf disable.conf blocksuri.txt allowsuri.txt)
 project_evebox=(evebox.yaml evebox.service)
 
 # apt packages this project needs; ulogd2 serves the NFLOG rule
@@ -220,6 +221,7 @@ lan_netmask_answer=""
 # ------------------------------------------------------------------------------
 
 # UPDATE CHECKS
+# Check the files before an update, pause cron and services, and resume them
 update_error() {
     if declare -F err >/dev/null; then
         err "$* -abort"
@@ -704,13 +706,13 @@ install_packages() {
 }
 
 print_ifaces() {
-    local i iface_state iface_addrs
+    local menu_index iface_state iface_addrs
     echo "" >&2
     echo "==== Available Network Interfaces ====" >&2
-    for i in "${!ifaces[@]}"; do
-        iface_state=$(ip -br link show "${ifaces[$i]}" | awk '{print $2}')
-        iface_addrs=$(ip -4 -o addr show dev "${ifaces[$i]}" scope global | awk '{print $4}' | paste -sd' ')
-        printf " [%d] %s (%s, %s)\n" "$((i+1))" "${ifaces[$i]}" "$iface_state" "${iface_addrs:-no IPv4}" >&2
+    for menu_index in "${!ifaces[@]}"; do
+        iface_state=$(ip -br link show "${ifaces[$menu_index]}" | awk '{print $2}')
+        iface_addrs=$(ip -4 -o addr show dev "${ifaces[$menu_index]}" scope global | awk '{print $4}' | paste -sd' ')
+        printf " [%d] %s (%s, %s)\n" "$((menu_index+1))" "${ifaces[$menu_index]}" "$iface_state" "${iface_addrs:-no IPv4}" >&2
     done
 }
 
@@ -998,7 +1000,7 @@ install_files() {
 
     for file in "${project_data[@]}"; do
         target_dir="$conf_data_dir"
-        [ "$file" != suridata.txt ] || target_dir="$conf_acl_dir"
+        [[ "$file" != *.txt ]] || target_dir="$conf_acl_dir"
         if [ -L "$target_dir/$file" ] || { [ -e "$target_dir/$file" ] && [ ! -f "$target_dir/$file" ]; }; then
             abort "$file is not a regular file -abort"
         fi
@@ -1233,7 +1235,7 @@ do_update() {
     update_target "$conf_acl_dir" d700 root:root
     for file in "${project_data[@]}"; do
         local target_dir="$conf_data_dir"
-        [ "$file" != suridata.txt ] || target_dir="$conf_acl_dir"
+        [[ "$file" != *.txt ]] || target_dir="$conf_acl_dir"
         if [ ! -e "$target_dir/$file" ]; then
             update_file "$data_dir/$file" "$target_dir/$file" 600 root:root
         fi
@@ -1254,7 +1256,7 @@ do_update() {
     update_wait_jobs
     update_apply
     acl_prepare "$conf_data_dir" 700 600 "$conf_data_dir/drop.conf" "$conf_data_dir/disable.conf"
-    acl_prepare "$conf_acl_dir" 700 600 "$out_file"
+    acl_prepare "$conf_acl_dir" 700 600 "$out_file" "$allow_file"
     touch "$project_log" && chown root:root "$project_log" && chmod 640 "$project_log" \
         || update_error "cannot prepare log: $project_log"
     install_logrotate || update_error "cannot configure suridata log rotation"
@@ -1272,12 +1274,26 @@ do_update() {
 # itself stays installed, because this installer is not its owner.
 do_uninstall() {
     local failure_message="cannot uninstall suridata"
-    local confirm keep_data
-    read -r -p "Remove suridata? (y/n): " confirm
+    local confirm
+    echo "This will permanently remove:"
+    echo "- suridata scripts in $conf_dir"
+    echo "- $conf_data_dir: settings, drop.conf and disable.conf"
+    echo "- $conf_acl_dir: blocksuri.txt, allowsuri.txt and dns.txt"
+    echo "- suridata firewall rules, cron entries and project log"
+    echo "A backup is taken with suribk.sh before anything is removed"
+    echo "/etc/bak is NOT touched"
+    echo "Suricata and EveBox are asked for separately"
+    read -r -p "Proceed with uninstall? This cannot be undone. [y/N]: " confirm
     case "$confirm" in
         [Yy]*) ;;
         *) info "uninstall cancelled"; return 0 ;;
     esac
+    echo "Final confirmation required"
+    read -r -p "Type word YES (uppercase) to remove suridata: " confirm
+    if [[ "$confirm" != YES ]]; then
+        info "uninstall cancelled"
+        return 0
+    fi
 
     # preventive backup before removing anything
     local backup_script="$conf_dir/suribk.sh"
@@ -1339,17 +1355,10 @@ do_uninstall() {
     rm -f "${project_scripts[@]/#/$conf_dir/}"
     rm -f "$state_dir/suridata.offset" "$state_dir/suridata.sids"
 
-    # the four protected files go only when the administrator says so
-    read -r -p "Remove the protected data in $conf_data_dir and $conf_acl_dir too? (y/n): " keep_data
-    case "$keep_data" in
-        [Yy]*)
-            failure_message="cannot remove the protected data"
-            rm -f "$conf_data_dir/drop.conf" "$conf_data_dir/disable.conf" "$out_file" "$suridata_env"
-            rmdir "$conf_data_dir" "$conf_acl_dir" 2>/dev/null || true
-            info "protected data removed"
-            ;;
-        *) info "protected data kept: $conf_data_dir and $conf_acl_dir" ;;
-    esac
+    failure_message="cannot remove the protected data"
+    rm -f "$conf_data_dir/drop.conf" "$conf_data_dir/disable.conf" "$out_file" "$allow_file" "$conf_acl_dir/dns.txt" "$suridata_env"
+    rmdir "$conf_data_dir" "$conf_acl_dir" 2>/dev/null || true
+    info "protected data removed"
 
     # Suricata and EveBox are asked for apart: another tool may still use them
     read -r -p "Remove suricata and suricata-update too? (y/n): " confirm
@@ -1359,12 +1368,7 @@ do_uninstall() {
             systemctl disable --now suricata.service &>/dev/null || true
             apt-get purge -y suricata suricata-update &>/dev/null \
                 || warn "cannot remove suricata -alert"
-            rm -rf -- "$state_dir" "$log_dir"
-            if [[ "$keep_data" == [Yy]* ]]; then
-                rm -rf -- "$conf_dir"
-            elif [ -d "$conf_dir" ]; then
-                find "$conf_dir" -mindepth 1 -maxdepth 1 ! -name data ! -name acl -exec rm -rf -- {} +
-            fi
+            rm -rf -- "$state_dir" "$log_dir" "$conf_dir"
             ;;
         *) info "suricata kept" ;;
     esac
@@ -1415,7 +1419,7 @@ do_status() {
 
     for file in "${project_data[@]}"; do
         local target_dir="$conf_data_dir"
-        [ "$file" != suridata.txt ] || target_dir="$conf_acl_dir"
+        [[ "$file" != *.txt ]] || target_dir="$conf_acl_dir"
         if [ -f "$target_dir/$file" ]; then
             echo "installed:  $target_dir/$file"
         else

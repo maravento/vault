@@ -78,18 +78,22 @@ rules_file="/var/lib/suricata/rules/suricata.rules"
 eve_log="/var/log/suricata/eve.json"
 offset_file="/var/lib/suricata/suridata.offset"
 sids_file="/var/lib/suricata/suridata.sids"
-out_file="/etc/suricata/acl/suridata.txt"
+out_file="/etc/suricata/acl/blocksuri.txt"
+allow_file="/etc/suricata/acl/allowsuri.txt"
+dns_file="/etc/suricata/acl/dns.txt"
 
 # ------------------------------------------------------------------------------
 # FUNCTIONS
 # ------------------------------------------------------------------------------
 
-# LOCAL NETWORKS
-# Match IPv4 addresses against the calculated LAN and WAN bounds
-is_local_ipv4() {
+# EXCLUDED ADDRESSES
+# Match IPv4 addresses against 0.0.0.0, which ipset rejects, loopback, dns.txt,
+# allowsuri.txt and the calculated LAN and WAN bounds
+is_excluded_ipv4() {
     local address="$1" address_int first_address last_address bound
     local octet_1 octet_2 octet_3 octet_4
     [[ "$address" =~ $UH_IPV4 ]] || return 1
+    [[ "$address" != 0.0.0.0 && "$address" != 127.* && -z "${allow_ips[$address]:-}" ]] || return 0
     IFS=. read -r octet_1 octet_2 octet_3 octet_4 <<< "$address"
     address_int=$(( (octet_1 << 24) + (octet_2 << 16) + (octet_3 << 8) + octet_4 ))
     for bound in "${local_bounds[@]}"; do
@@ -102,12 +106,12 @@ is_local_ipv4() {
 }
 
 # APPLY
-# Rebuilds the live ipset from suridata.txt and makes sure both rules are
+# Rebuilds the live ipset from blocksuri.txt and makes sure both rules are
 # in place. Runs on every path, because an existing list must stay blocked
 # even on a run that finds no SID to match.
 apply_blocklist() {
     # IPSET UPDATE
-    # Rebuilds the live ipset from suridata.txt on every run, so an IP
+    # Rebuilds the live ipset from blocksuri.txt on every run, so an IP
     # removed from the file by hand stops being blocked on the next run.
     # The new set is filled apart and swapped in, with no empty window.
     local ip load_failed=0 read_failed=0
@@ -263,9 +267,9 @@ unset key_errors key_error
 
 log "INFO: suridata start..."
 
-for f in "$rules_file" "$eve_log"; do
-    if [ ! -f "$f" ]; then
-        log "ERROR: $(basename "$f") not found -abort"
+for input_file in "$rules_file" "$eve_log"; do
+    if [ ! -f "$input_file" ]; then
+        log "ERROR: $(basename "$input_file") not found -abort"
         exit 1
     fi
 done
@@ -310,17 +314,29 @@ local_ranges="[$local_ranges]"
 mapfile -t local_bounds < <(printf '%s' "$local_ranges" | jq -r '.[] | "\(.[0]) \(.[1])"')
 touch "$out_file"
 
-# LOCAL IP PURGE
-# Remove listed addresses that belong to an excluded LAN or WAN network
-local_ips=()
+# ALLOW LISTS
+# Addresses that are never blocked: the administrator's own list and dns.txt,
+# which is used only when the administrator has placed it there
+declare -A allow_ips=()
+for list_file in "$dns_file" "$allow_file"; do
+    [ -f "$list_file" ] || continue
+    while IFS=$' \t\r' read -r ip _ || [[ -n "$ip" ]]; do
+        if [[ "$ip" =~ $UH_IPV4 ]]; then allow_ips["$ip"]=1; fi
+    done < "$list_file"
+done
+
+# EXCLUDED IP PURGE
+# Remove listed addresses that belong to dns.txt, allowsuri.txt or an
+# excluded network
+excluded_ips=()
 clean_file=$(mktemp "${out_file}.XXXXXX") || {
     log "ERROR: cannot create blocklist temporary file -abort"
     exit 1
 }
 while IFS= read -r ip || [[ -n "$ip" ]]; do
     [ -z "$ip" ] && continue
-    if is_local_ipv4 "$ip"; then
-        local_ips+=("$ip")
+    if is_excluded_ipv4 "$ip"; then
+        excluded_ips+=("$ip")
         continue
     fi
     if ! echo "$ip" >> "$clean_file"; then
@@ -329,17 +345,17 @@ while IFS= read -r ip || [[ -n "$ip" ]]; do
         exit 1
     fi
 done < "$out_file"
-if (( ${#local_ips[@]} > 0 )); then
+if (( ${#excluded_ips[@]} > 0 )); then
     if ! { chmod 600 "$clean_file" && mv -fT -- "$clean_file" "$out_file"; }; then
         rm -f "$clean_file"
         log "ERROR: cannot replace $(basename "$out_file") -abort"
         exit 1
     fi
-    for ip in "${local_ips[@]}"; do
+    for ip in "${excluded_ips[@]}"; do
         ipset del suridata "$ip" 2>/dev/null || true
-        log "INFO: $ip removed (LAN/WAN range)"
+        log "INFO: $ip removed (excluded address)"
     done
-    log "INFO: ${#local_ips[@]} local IP(s) purged"
+    log "INFO: ${#excluded_ips[@]} excluded IP(s) purged"
 else
     rm -f "$clean_file"
 fi
@@ -417,6 +433,7 @@ if [ "${#new_sids[@]}" -gt 0 ]; then
             | select(.event_type=="alert")
             | select(.alert.signature_id != null)
             | select($sids[0][(.alert.signature_id|tostring)] == true)
+            | select(.app_proto != "dns" or ((.alert.signature // "") | test("^ET (DROP|TOR) ")))
             | if (.src_ip|loc) and (.dest_ip|loc) then empty
               elif (.src_ip|loc) then .dest_ip
               elif (.dest_ip|loc) then .src_ip
@@ -499,6 +516,7 @@ if (( current_size > last_offset )); then
             | select(.event_type=="alert")
             | select(.alert.signature_id != null)
             | select($sids[0][(.alert.signature_id|tostring)] == true)
+            | select(.app_proto != "dns" or ((.alert.signature // "") | test("^ET (DROP|TOR) ")))
             | if (.src_ip|loc) and (.dest_ip|loc) then empty
               elif (.src_ip|loc) then .dest_ip
               elif (.dest_ip|loc) then .src_ip
@@ -526,19 +544,19 @@ fi
 new_ips=$(printf '%s\n%s\n' "$new_ips" "$backfill_ips" | sed '/^$/d' | sort -u)
 
 # NEW IPS
-# Appends the valid, not-yet-listed, non-local IPs to suridata.txt
+# Appends the valid, not-yet-listed, non-excluded IPs to blocksuri.txt
 added=0
 if [ -n "$new_ips" ]; then
     while IFS= read -r ip; do
         [ -z "$ip" ] && continue
         [[ "$ip" =~ $UH_IPV4 ]] || continue
-        is_local_ipv4 "$ip" && continue
+        is_excluded_ipv4 "$ip" && continue
         grep -qxF "$ip" "$out_file" 2>/dev/null && continue
         if ! echo "$ip" >> "$out_file"; then
-            log "WARNING: cannot add $ip to suridata.txt -alert"
+            log "WARNING: cannot add $ip to blocksuri.txt -alert"
             continue
         fi
-        log "INFO: $ip added to suridata.txt"
+        log "INFO: $ip added to blocksuri.txt"
         (( added++ )) || true
     done <<< "$new_ips"
 fi
