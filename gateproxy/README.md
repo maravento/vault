@@ -83,7 +83,8 @@ FILE: gateproxy/README.md
 gateproxy/
 ├── conf/                           # service configuration templates
 │   ├── fail2ban/
-│   │   └── jail.local              # deployed to: /etc/fail2ban/jail.local
+│   │   ├── jail.local              # deployed to: /etc/fail2ban/jail.local
+│   │   └── ntfy.conf               # deployed to: /etc/fail2ban/action.d/ntfy.conf
 │   ├── netplan/
 │   │   └── 00-networkd.yaml        # deployed to: /etc/netplan/00-networkd.yaml [0600 root:root]
 │   ├── squid/
@@ -95,7 +96,6 @@ gateproxy/
 │       └── text-editor.wbm         # Webmin Text Editor module
 ├── scr/                            # deployed to: /etc/scr [0755 root:root]
 │   ├── bkconf.sh                   # configuration backup [0750 root:root]
-│   ├── gpwatch.sh                  # GateProxy services watchdog [0750 root:root]
 │   ├── iptables.sh                 # firewall rules and ipsets [0750 root:root]
 │   ├── killswitch.sh               # emergency traffic block [0750 root:root]
 │   └── serverboot.sh               # service startup and restart [0750 root:root]
@@ -112,7 +112,6 @@ etc/
 ├── gateproxy/                      # configuration directory [0750 root:root]
 │   └── gateproxy.env               # generated configuration [0640 root:root]
 ├── logrotate.d/
-│   ├── gpwatch                     # gpwatch.sh log rotation [0644 root:root]
 │   └── iptables                    # firewall log rotation [0644 root:root]
 └── squid/
     └── acl/                        # Squid ACL directory [0755 root:root]
@@ -346,17 +345,17 @@ none /run/shm tmpfs defaults,ro 0 0                                 # read-only 
 | :--- | :--- | :--- |
 | Localnet | Localnet (<code>192.168.0.0</code>) is derived from the Server IP and Netmask together, not asked separately. | Localnet (<code>192.168.0.0</code>) se deriva del Server IP y la Netmask en conjunto, no se pregunta por separado. |
 | Client DNS | DNS Primary/Secondary are passed to pydhcp, which installs and configures Unbound. pydhcp announces the server IP (<code>SERVER_IP</code>) as client DNS and uses its default local domain. The firewall lets <code>macports</code> devices query only that resolver. | Los DNS Primario/Secundario se envían a pydhcp, que instala y configura Unbound. pydhcp anuncia la IP del servidor (<code>SERVER_IP</code>) como DNS de clientes y utiliza su dominio local predeterminado. El firewall solo permite a los dispositivos de <code>macports</code> consultar ese resolver. |
-| Installer configuration | Require two connected wired interfaces. Ask WAN first among interfaces with global IPv4, then LAN among the remaining connected interfaces. Configure LAN through Netplan and verify its selected IPv4/prefix. Save only WAN in <code>gateproxy.env</code>. Other answers replace placeholders or are passed to module installers. Each module writes the same own keys it would write in a standalone installation. | Exige dos interfaces cableadas conectadas. Pregunta WAN primero entre interfaces con IPv4 global y después LAN entre las restantes conectadas. Configura LAN mediante Netplan y verifica su IPv4/prefijo seleccionado. Guarda únicamente WAN en <code>gateproxy.env</code>. Las otras respuestas sustituyen placeholders o se entregan a los instaladores de módulos. Cada módulo escribe las mismas claves propias que escribiría al instalarse por separado. |
+| Installer configuration | Require two connected wired interfaces. Ask WAN first among interfaces with global IPv4, then LAN among the remaining connected interfaces. Configure LAN through Netplan and verify its selected IPv4/prefix. Save WAN and the optional ntfy topic in <code>gateproxy.env</code>. Other answers replace placeholders or are passed to module installers. Each module writes the same own keys it would write in a standalone installation. | Exige dos interfaces cableadas conectadas. Pregunta WAN primero entre interfaces con IPv4 global y después LAN entre las restantes conectadas. Configura LAN mediante Netplan y verifica su IPv4/prefijo seleccionado. Guarda WAN y el canal ntfy opcional en <code>gateproxy.env</code>. Las otras respuestas sustituyen placeholders o se entregan a los instaladores de módulos. Cada módulo escribe las mismas claves propias que escribiría al instalarse por separado. |
 
 #### gateproxy.env
 
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      The installer creates <code>/etc/gateproxy/gateproxy.env</code> after verifying the configured interfaces. It contains <code>WAN_IFACE</code> and <code>BACKUP_DIR</code>. The backup directory must be <code>/etc/bak/gateproxy</code> and is exclusive to <code>bkconf.sh</code>, which aborts on any other value and deletes other contents after publishing an archive. Other keys may be added when Gateproxy itself needs them; module-specific settings remain in their module configurations. The firewall reads DHCP settings from <code>pydhcp.env</code>; the proxy ports are in the <code>SERVICE PORTS</code> block of <code>iptables.sh</code>. Files are parsed without executing their contents; each required key is checked in its owner file. <code>bkconf.sh</code> includes this directory in its backup. Subsequent changes are made in the configuration owned by the affected module.
+      The installer creates <code>/etc/gateproxy/gateproxy.env</code> after verifying the configured interfaces. It contains <code>WAN_IFACE</code>, <code>BACKUP_DIR</code> and <code>NTFY_TOPIC</code>. The backup directory must be <code>/etc/bak/gateproxy</code> and is exclusive to <code>bkconf.sh</code>, which aborts on any other value and deletes other contents after publishing an archive. Other keys may be added when Gateproxy itself needs them; module-specific settings remain in their module configurations. The firewall reads DHCP settings from <code>pydhcp.env</code>; the proxy ports are in the <code>SERVICE PORTS</code> block of <code>iptables.sh</code>. Files are parsed without executing their contents; each required key is checked in its owner file. <code>bkconf.sh</code> includes this directory in its backup. Subsequent changes are made in the configuration owned by the affected module.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      El instalador crea <code>/etc/gateproxy/gateproxy.env</code> después de verificar las interfaces configuradas. Contiene <code>WAN_IFACE</code> y <code>BACKUP_DIR</code>. El directorio de respaldo debe ser <code>/etc/bak/gateproxy</code> y es exclusivo de <code>bkconf.sh</code>, que aborta con cualquier otro valor y elimina el resto del contenido tras publicar un respaldo. Se pueden añadir otras claves cuando el propio Gateproxy las necesite; los parámetros específicos de módulos permanecen en sus configuraciones. El firewall lee los datos DHCP desde <code>pydhcp.env</code>; los puertos del proxy están en el bloque <code>SERVICE PORTS</code> de <code>iptables.sh</code>. Los archivos se interpretan sin ejecutar su contenido; cada clave requerida se comprueba en el archivo de su propietario. <code>bkconf.sh</code> incluye este directorio en su respaldo. Los cambios posteriores se realizan en la configuración propia del módulo afectado.
+      El instalador crea <code>/etc/gateproxy/gateproxy.env</code> después de verificar las interfaces configuradas. Contiene <code>WAN_IFACE</code>, <code>BACKUP_DIR</code> y <code>NTFY_TOPIC</code>. El directorio de respaldo debe ser <code>/etc/bak/gateproxy</code> y es exclusivo de <code>bkconf.sh</code>, que aborta con cualquier otro valor y elimina el resto del contenido tras publicar un respaldo. Se pueden añadir otras claves cuando el propio Gateproxy las necesite; los parámetros específicos de módulos permanecen en sus configuraciones. El firewall lee los datos DHCP desde <code>pydhcp.env</code>; los puertos del proxy están en el bloque <code>SERVICE PORTS</code> de <code>iptables.sh</code>. Los archivos se interpretan sin ejecutar su contenido; cada clave requerida se comprueba en el archivo de su propietario. <code>bkconf.sh</code> incluye este directorio en su respaldo. Los cambios posteriores se realizan en la configuración propia del módulo afectado.
     </td>
   </tr>
 </table>
@@ -367,7 +366,21 @@ WAN_IFACE=enp1s0
 
 # Backup
 BACKUP_DIR=/etc/bak/gateproxy
+
+# Fail2ban alerts
+NTFY_TOPIC=gateproxy-alert-3f9a1c7be2d04856
 ```
+
+<table width="100%">
+  <tr>
+    <td style="width: 50%; vertical-align: top;">
+      <strong>Fail2ban alerts (optional).</strong> The installer asks whether to send each new ban to your phone through <code>ntfy.sh</code>. The default answer is no. If you accept, it generates <code>NTFY_TOPIC</code> and shows it before the final reboot. Install the free ntfy app and subscribe to that topic.<ul><li>Each alert sends the jail name and the banned IP to <code>ntfy.sh</code>, an external service.</li><li>Treat the topic as a shared secret: anyone who knows it can read and publish alerts.</li><li>An empty <code>NTFY_TOPIC</code> disables the alerts. Changes apply to the next ban, without restarting Fail2ban.</li><li>If <code>ntfy.sh</code> does not respond, the ban still applies and the failure is written to the system log as <code>fail2ban-ntfy</code>.</li><li>UHM alerts use their own topic.</li></ul>
+    </td>
+    <td style="width: 50%; vertical-align: top;">
+      <strong>Avisos de Fail2ban (opcional).</strong> El instalador pregunta si quieres recibir cada bloqueo nuevo en el móvil mediante <code>ntfy.sh</code>. La respuesta por defecto es no. Si aceptas, genera <code>NTFY_TOPIC</code> y lo muestra antes del reinicio final. Instala la aplicación gratuita ntfy y suscríbete a ese canal.<ul><li>Cada aviso envía el nombre de la jaula y la IP bloqueada a <code>ntfy.sh</code>, un servicio externo.</li><li>Trata el canal como un secreto compartido: quien lo conozca puede leer y publicar avisos.</li><li>Un <code>NTFY_TOPIC</code> vacío desactiva los avisos. Los cambios se aplican al siguiente bloqueo, sin reiniciar Fail2ban.</li><li>Si <code>ntfy.sh</code> no responde, el bloqueo se aplica igual y el fallo queda en el log del sistema como <code>fail2ban-ntfy</code>.</li><li>Los avisos de UHM usan su propio canal.</li></ul>
+    </td>
+  </tr>
+</table>
 
 ### Components
 
@@ -459,8 +472,64 @@ BACKUP_DIR=/etc/bak/gateproxy
 | Suricata IDS | — | Intrusion detection in AF-PACKET mode with auto-update rules; community-id enabled | Detección de intrusiones en modo AF-PACKET con reglas autoactualizadas; community-id activo |
 | suridata | — | Turns `drop.conf` matches into blocks through the `suridata` ipset; cron every 5 minutes | Convierte las coincidencias de `drop.conf` en bloqueos mediante el ipset `suridata`; cron cada 5 minutos |
 | EveBox | `5636` | Suricata event browser (`http://localhost:5636`) | Visor de eventos de Suricata (`http://localhost:5636`) |
-| fail2ban | — | Brute-force protection with custom jail config | Protección contra fuerza bruta con jaulas propias |
+| fail2ban | — | Brute-force protection with custom jail config and optional ntfy alerts | Protección contra fuerza bruta con jaulas propias y avisos ntfy opcionales |
 | ttyd | `7681` | Web terminal, loopback only (`http://localhost:7681`) | Terminal web, solo en loopback (`http://localhost:7681`) |
+
+##### Fail2ban Rules
+
+| Rule | Port | Failures | Blocks | Bloquea |
+| :--- | :---: | :---: | :--- | :--- |
+| `sshd` | `22` | 3 | Failed SSH logins | Accesos SSH fallidos |
+| `pam-generic` | all / todos | 3 | Failed system logins | Accesos fallidos al sistema |
+| `webmin-auth` | `10000` | 3 | Failed Webmin logins | Accesos fallidos a Webmin |
+| `apache-auth` | `80`, `443` | 3 | Failed Apache logins | Accesos fallidos a Apache |
+| `apache-noscript` | `80`, `443` | 3 | Searches for scripts that do not exist | Búsqueda de scripts que no existen |
+| `apache-overflows` | `80`, `443` | 2 | Malformed or oversized requests | Peticiones malformadas o demasiado largas |
+| `apache-nohome` | `80`, `443` | 2 | Searches for user home directories | Búsqueda de carpetas de usuarios |
+| `apache-botsearch` | `80`, `443` | 2 | Searches for known vulnerable applications | Búsqueda de aplicaciones vulnerables conocidas |
+| `apache-badbots` | `80`, `443` | 1 | Known malicious bots | Bots maliciosos conocidos |
+| `apache-fakegooglebot` | `80`, `443` | 1 | Bots that pretend to be Googlebot | Bots que se hacen pasar por Googlebot |
+| `apache-shellshock` | `80`, `443` | 1 | Shellshock attacks | Ataques Shellshock |
+
+> An IP that reaches the number of failures within 10 minutes is blocked for 24 hours. The `squid` and `apache-modsecurity` rules are included but disabled.
+>
+> Una IP que alcanza el número de fallos en 10 minutos queda bloqueada 24 horas. Las reglas `squid` y `apache-modsecurity` se incluyen desactivadas.
+
+###### Unblock an IP
+
+```bash
+# List the blocked IPs / Listar las IP bloqueadas
+sudo fail2ban-client banned
+# Unblock one IP in every rule / Desbloquear una IP en todas las reglas
+sudo fail2ban-client unban 203.0.113.5
+```
+
+###### False Positives
+
+<table width="100%">
+  <tr>
+    <td style="width: 50%; vertical-align: top;">
+      If Fail2ban blocks a legitimate IP, unblock it and add it to the allowlist, so that it is not blocked again. The allowlist is the <code>ignoreip</code> key, in the <code>[DEFAULT]</code> section of <code>/etc/fail2ban/jail.local</code>. By default it contains the local address and the server IP: the installer replaces <code>192.168.0.10</code> with the IP you chose. Add yours at the end; it accepts IPs and networks separated by spaces. There is no need to stop Fail2ban.
+    </td>
+    <td style="width: 50%; vertical-align: top;">
+      Si Fail2ban bloquea una IP legítima, desbloquéala y agrégala a la lista blanca, para que no se vuelva a bloquear. La lista blanca es la clave <code>ignoreip</code>, en la sección <code>[DEFAULT]</code> de <code>/etc/fail2ban/jail.local</code>. Por defecto contiene la dirección local y la IP del servidor: el instalador reemplaza <code>192.168.0.10</code> por la IP que elegiste. Agrega las tuyas al final; acepta IP y redes separadas por espacios. No hace falta detener Fail2ban.
+    </td>
+  </tr>
+</table>
+
+```ini
+[DEFAULT]
+# Add one IP / Agregar una IP
+ignoreip = 127.0.0.1/8 192.168.0.10 192.168.0.25
+# Or a whole subnet: none of its devices will be blocked
+# O una subred completa: no se bloqueará ninguno de sus equipos
+#ignoreip = 127.0.0.1/8 192.168.0.10 192.168.0.0/24
+```
+
+```bash
+# Apply the change / Aplicar el cambio
+sudo fail2ban-client reload
+```
 
 #### Net Tools
 
@@ -730,8 +799,7 @@ sudo rm -r /root/recovery
 | :--- | :--- | :--- | :--- | :--- |
 | `iptables.sh` | `scr/` | manual | Load firewall rules and ipsets. Some deployed tools — <code>iptables.sh</code> here, and pydhcp's own <code>pyleases.sh</code> — are never added to cron automatically by any installer. Scheduling them (or not) is entirely up to the operator, based on their own needs. | Carga las reglas del firewall y los ipsets. Algunas herramientas desplegadas — <code>iptables.sh</code> aquí, y <code>pyleases.sh</code> de pydhcp — nunca se agregan al cron automáticamente por ningún instalador. Programarlas (o no) queda enteramente a criterio del operador, según sus necesidades. |
 | `serverboot.sh` | `scr/` | manual (`alias server`) | Waits for network readiness, reloads DHCP and Squid, then restarts Apache, available Samba services and rsyslog. Reports failures | Espera que la red esté disponible, recarga DHCP y Squid, y reinicia Apache, los servicios Samba disponibles y rsyslog. Informa los fallos |
-| `gpwatch.sh` | `scr/` | every minute | Restarts Webmin, fail2ban, ttyd, Suricata and EveBox when they are stopped. It ignores missing or disabled services and waits ten minutes after a failed restart. Log: `/var/log/gpwatch.log` | Levanta Webmin, fail2ban, ttyd, Suricata y EveBox cuando están detenidos. Ignora los servicios que no existen o están deshabilitados y espera diez minutos tras un reinicio fallido. Log: `/var/log/gpwatch.log` |
-| `serviceswatch.sh` | PyDHCP, Proxymon, SMBStack, UHM | every minute | Restarts the services of those projects, including Apache, Squid, Unbound and rsyslog. The first of those installers deploys it, with its own file `/etc/cron.d/serviceswatch` | Levanta los servicios de esos proyectos, incluidos Apache, Squid, Unbound y rsyslog. Lo despliega el primero de esos instaladores, con su propio archivo `/etc/cron.d/serviceswatch` |
+| `serviceswatch.sh` | PyDHCP, Proxymon, SMBStack, UHM | every minute | Restarts the services of those projects, including Apache, Squid, Unbound and rsyslog. It also restarts Fail2ban, Webmin, ttyd, Suricata and EveBox. It ignores missing or disabled services and waits ten minutes after a failed restart. Each of those installers deploys or replaces it, with its own file `/etc/cron.d/serviceswatch` | Levanta los servicios de esos proyectos, incluidos Apache, Squid, Unbound y rsyslog. También levanta Fail2ban, Webmin, ttyd, Suricata y EveBox. Ignora los servicios que no existen o están deshabilitados y espera diez minutos tras un reinicio fallido. Cada uno de esos instaladores lo despliega o lo reemplaza, con su propio archivo `/etc/cron.d/serviceswatch` |
 | `killswitch.sh` | `scr/` | manual | Block all traffic in an emergency | Bloquea todo el tráfico en una emergencia |
 | `bkconf.sh` | `scr/` | manual; monthly with `--install` | Creates a configuration ZIP in `BACKUP_DIR` and retains three archives. `--install` registers its monthly task; `--uninstall` removes that task | Crea un ZIP de configuración en `BACKUP_DIR` y conserva tres respaldos. `--install` registra su tarea mensual; `--uninstall` elimina esa tarea |
 | `hwclock.sh` | external / externo | `@reboot` | Sync hardware clock | Sincroniza el reloj de hardware |

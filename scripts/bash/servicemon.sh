@@ -20,6 +20,9 @@
 #
 # Run with no argument for an interactive menu.
 #
+# Webmin is required by the module.
+# --install offers to install Webmin when it is missing.
+#
 ################################################################################
 
 set -uo pipefail
@@ -33,6 +36,15 @@ fi
 # ------------------------------------------------------------------------------
 # REQUIREMENTS
 # ------------------------------------------------------------------------------
+
+# logging
+log() {
+    if [[ "$1" == ERROR:* ]]; then
+        printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >&2
+    else
+        printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1"
+    fi
+}
 
 # awk is a command, not a package: check it before its first use
 command -v awk >/dev/null 2>&1 || { echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: awk not found -abort" >&2; exit 1; }
@@ -48,6 +60,23 @@ if ! flock -n 200; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: script $(basename "$0") is already running -abort" >&2
     exit 1
 fi
+
+require_commands() {
+    local command_name
+    for command_name in "$@"; do
+        if ! command -v "$command_name" >/dev/null 2>&1; then
+            log "ERROR: missing command '$command_name' -abort"
+            return 1
+        fi
+    done
+}
+
+require_webmin() {
+    if [ ! -d /usr/share/webmin ] && [ ! -d /etc/webmin ]; then
+        log "ERROR: Webmin is not installed on this system -abort"
+        return 1
+    fi
+}
 
 # check ipv4 interfaces
 list_ifaces() {
@@ -138,7 +167,75 @@ etc_dir="/etc/webmin/$mod_name"
 # FUNCTIONS
 # ------------------------------------------------------------------------------
 
+# Install the Webmin platform only after explicit confirmation.
+webmin_usable() {
+    [ -f /usr/share/webmin/web-lib.pl ] &&
+        [ -f /usr/share/webmin/ui-lib.pl ] &&
+        [ -d /etc/webmin ]
+}
+
+install_webmin() (
+    local repo_url="https://raw.githubusercontent.com/webmin/webmin/master"
+    local setup_script
+
+    require_commands ip awk getent apt-get mktemp rm sh sleep || return 1
+    check_ipv4_interfaces
+    check_internet
+
+    if ! command -v curl >/dev/null 2>&1; then
+        if ! apt-get update -qq || ! apt-get install -y curl; then
+            log "ERROR: cannot install curl for Webmin -abort"
+            return 1
+        fi
+    fi
+
+    setup_script=$(mktemp) || {
+        log "ERROR: cannot create Webmin setup file -abort"
+        return 1
+    }
+    trap 'rm -f -- "$setup_script"' EXIT
+
+    if ! curl --fail --silent --show-error --location --retry 3 \
+        --connect-timeout 10 --max-time 90 -o "$setup_script" \
+        "$repo_url/webmin-setup-repo.sh"; then
+        log "ERROR: cannot download Webmin repository setup -abort"
+        return 1
+    fi
+    if ! sh "$setup_script" --force --install-packages=webmin </dev/null; then
+        log "ERROR: cannot configure the Webmin APT repository -abort"
+        return 1
+    fi
+    if ! apt-get install -y --install-recommends webmin; then
+        log "ERROR: cannot install Webmin -abort"
+        return 1
+    fi
+    if ! webmin_usable; then
+        log "ERROR: Webmin installation files are incomplete -abort"
+        return 1
+    fi
+)
+
+# ------------------------------------------------------------------------------
+# INSTALL
+# ------------------------------------------------------------------------------
+
 install_module() {
+    local answer
+    require_commands dpkg-query || return 1
+    if ! webmin_usable; then
+        if [ "$(dpkg-query -W -f='${Status}' webmin 2>/dev/null)" = "install ok installed" ]; then
+            log "ERROR: Webmin installation files are incomplete -abort"
+            return 1
+        fi
+        log "INFO: Services Monitor requires Webmin, not installed"
+        if ! read -r -p 'Add the official APT repository and install Webmin? [y/N]: ' answer ||
+            [[ "$answer" != y && "$answer" != Y ]]; then
+            log "INFO: aborted by user"
+            return 0
+        fi
+        install_webmin || return 1
+    fi
+
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Creating Services Monitor module structure..."
 
     mkdir -p "$mod_dir/images"
@@ -994,7 +1091,12 @@ ICONEOF
     echo ""
 }
 
+# ------------------------------------------------------------------------------
+# UNINSTALL
+# ------------------------------------------------------------------------------
+
 uninstall_module() {
+    require_webmin || return 1
     if [ ! -d "$mod_dir" ]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: module not installed -skip"
         return 0
@@ -1050,11 +1152,6 @@ show_usage() {
 }
 
 main() {
-    if [ ! -d "/usr/share/webmin" ] && [ ! -d "/etc/webmin" ]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: Webmin is not installed on this system -abort" >&2
-        exit 1
-    fi
-
     if [ $# -gt 0 ]; then
         case "$1" in
             --install)

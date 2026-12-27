@@ -407,7 +407,7 @@ uninstall_winboat() {
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Found Winboat volumes, removing..."
         echo "$winboat_volumes" | xargs -r docker volume rm 2>/dev/null || true
         if volumes_now=$(docker volume ls --format "{{.Name}}" 2>/dev/null); then
-            if echo "$volumes_now" | grep -qi winboat; then
+            if grep -qi winboat <<< "$volumes_now"; then
                 echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: Winboat volumes pending -alert"
                 cleanup_failed=1
             else

@@ -510,8 +510,19 @@ ipset add macports maclimited -exist
 
 # Zero all packets and counters
 # Reset tables (IPv4)
+# Keep the Fail2ban rules; its ipsets (f2b-*) hold the banned IPs
+fail2ban_rules=$(iptables -S INPUT 2>/dev/null | awk '/--match-set f2b-/') || {
+    fail2ban_rules=""
+    log "WARNING: Fail2ban rules lost, restart fail2ban -alert"
+}
 iptables -F 2>/dev/null || true
 iptables -X 2>/dev/null || true
+# Restore the Fail2ban rules in the same order, before any other rule
+while read -r fail2ban_rule; do
+    [ -n "$fail2ban_rule" ] || continue
+    # shellcheck disable=SC2086
+    iptables $fail2ban_rule 2>/dev/null || log "WARNING: cannot restore a Fail2ban rule -alert"
+done <<< "$fail2ban_rules"
 iptables -t nat -F 2>/dev/null || true
 iptables -t nat -X 2>/dev/null || true
 iptables -t mangle -F 2>/dev/null || true

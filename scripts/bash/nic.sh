@@ -18,6 +18,7 @@
 # sudo bash nic.sh -h             Show usage
 # sudo bash nic.sh --help         Show usage
 #
+# Webmin is required by the module.
 # --install offers to install Webmin when it is missing.
 #
 # RECOMMENDATIONS:
@@ -923,6 +924,10 @@ show_status() {
     fi
     echo ""
 }
+
+# ------------------------------------------------------------------------------
+# INSTALL
+# ------------------------------------------------------------------------------
 
 install_module() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Creating Netplan Manager module structure..."
@@ -1981,6 +1986,10 @@ install_webmin() (
     fi
 )
 
+# ------------------------------------------------------------------------------
+# UNINSTALL
+# ------------------------------------------------------------------------------
+
 # Uninstall the Webmin module
 uninstall_module() {
     if [ ! -d "$mod_dir" ]; then
@@ -2122,6 +2131,7 @@ run_action() {
                     log "ERROR: Webmin installation files are incomplete -abort"
                     return 1
                 fi
+                log "INFO: Netplan Manager requires Webmin, not installed"
                 if ! read -r -p 'Add the official APT repository and install Webmin? [y/N]: ' answer ||
                     [[ "$answer" != y && "$answer" != Y ]]; then
                     log "INFO: aborted by user"

@@ -870,11 +870,11 @@ ask_settings() {
     mapfile -t ifaces < <(list_ipv4_ifaces)
     (( ${#ifaces[@]} > 0 )) || abort "no active interface with IPv4 -abort"
     if [ -n "$wan_iface" ]; then
-        printf '%s\n' "${ifaces[@]}" | grep -qxF -- "$wan_iface" \
+        grep -qxF -- "$wan_iface" <<< "$(printf '%s\n' "${ifaces[@]}")" \
             || abort "WAN must be an active interface with IPv4 -abort"
     fi
     if [ -n "$lan_iface" ]; then
-        printf '%s\n' "${ifaces[@]}" | grep -qxF -- "$lan_iface" \
+        grep -qxF -- "$lan_iface" <<< "$(printf '%s\n' "${ifaces[@]}")" \
             || abort "LAN must be an active interface with IPv4 -abort"
     fi
 

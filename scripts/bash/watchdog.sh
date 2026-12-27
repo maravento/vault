@@ -135,7 +135,7 @@ start() {
             result=$(ping -c 3 -W 2 "$TARGET")
             ping_status=$?
 
-            if echo "$result" | grep -q "0 received" || [ "$ping_status" -ge 2 ]; then
+            if grep -q "0 received" <<< "$result" || [ "$ping_status" -ge 2 ]; then
                 if [ "$link_state" = ok ]; then
                     echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: Internet DOWN, no reply from $TARGET -alert" >> "$LOGFILE"
                     notify_send_self -i network-error -u critical "Watchdog" "Internet DOWN"

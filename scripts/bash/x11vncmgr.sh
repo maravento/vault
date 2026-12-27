@@ -252,6 +252,10 @@ verify_removed() {
     log "INFO: $service_name uninstalled"
 }
 
+# ------------------------------------------------------------------------------
+# INSTALL
+# ------------------------------------------------------------------------------
+
 do_install() {
     if ! systemctl list-unit-files lightdm.service >/dev/null 2>&1; then
         log "ERROR: LightDM not found; x11vncmgr requires it -abort"
@@ -298,6 +302,10 @@ EOF
 
     verify_running
 }
+
+# ------------------------------------------------------------------------------
+# UNINSTALL
+# ------------------------------------------------------------------------------
 
 do_uninstall() {
     systemctl stop "$service_name" 2>/dev/null || true

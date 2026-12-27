@@ -227,7 +227,7 @@ ulmin="1.00"
 log "INFO: Running speedtest (this may take ~30s)..."
 resume=$(speedtest-cli --secure --simple 2>&1)
 
-if ! echo "$resume" | grep -q "^Download:"; then
+if ! grep -q "^Download:" <<< "$resume"; then
     log "ERROR: speedtest-cli failed: ${resume//$'\n'/ | } -abort"
     exit 1
 fi

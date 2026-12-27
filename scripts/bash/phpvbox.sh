@@ -229,7 +229,7 @@ fi
 
 # check Virtualbox 7x
 output=$(dpkg -l | grep -P 'virtualbox-\d+\.\d+' | awk '{print $2}' || true)
-if ! echo "$output" | grep -q "virtualbox-7"; then
+if ! grep -q "virtualbox-7" <<< "$output"; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: VirtualBox 7 not installed -abort" >&2
     exit 1
 fi

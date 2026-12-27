@@ -4,8 +4,11 @@ findtime = 10m
 maxretry = 3
 backend  = auto
 action = %(action_mwl)s
-banaction = iptables-multiport
+         ntfy[name=%(__name__)s]
+banaction = iptables-ipset-proto6
+banaction_allports = iptables-ipset-proto6-allports
 ignoreself = true
+ignoreip = 127.0.0.1/8 192.168.0.10
 
 # To enable email notifications, uncomment the following line and replace it with your valid email address:
 #destemail = your@email.com
@@ -77,14 +80,14 @@ filter   = apache-botsearch
 [apache-fakegooglebot]
 enabled = true
 port     = http,https
-logpath  = /var/log/apache2/error.log
+logpath  = /var/log/apache2/access.log
 maxretry = 1
 ignorecommand = %(fail2ban_confpath)s/filter.d/ignorecommands/apache-fakegooglebot <ip>
 filter   = apache-fakegooglebot
 
 # apache - ModSecurity related attacks
 [apache-modsecurity]
-enabled = true
+enabled = false
 port     = http,https
 logpath  = /var/log/apache2/error.log
 maxretry = 2
@@ -100,7 +103,7 @@ filter   = apache-shellshock
 
 # squid
 [squid]
-enabled = true
+enabled = false
 port     = 80,443,3128,8080
 logpath  = /var/log/squid/access.log
 filter   = squid

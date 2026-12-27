@@ -838,7 +838,7 @@ if [ -f "$file" ]; then
             read -ra found <<< "${line#Components: }"
 
             for required in "${required_components[@]}"; do
-                if ! printf '%s\n' "${found[@]}" | grep -qx "$required"; then
+                if ! grep -qx "$required" <<< "$(printf '%s\n' "${found[@]}")"; then
                     info "Missing '$required' in: $line"
                     failure_message="cannot edit $(basename "$file")"
                     sed -i "s|^$line|Components: ${required_components[*]}|" "$file"
@@ -1292,6 +1292,35 @@ done
 check_port tcp "$squid_port" Squid
 check_port tcp "$squid_intercept_port" Squid
 
+# FAIL2BAN ALERTS
+# Keep a valid ntfy topic from an existing gateproxy.env; otherwise ask
+alert_topic=""
+if [ -f "$gateproxy_env" ]; then
+    failure_message="cannot read gateproxy.env"
+    alert_topic=$(sed -n 's/^NTFY_TOPIC=\([A-Za-z0-9_-]\{1,64\}\)$/\1/p' "$gateproxy_env" | tail -n 1)
+fi
+echo ""
+while [ -z "$alert_topic" ]; do
+    failure_message="cannot read the ntfy alerts answer"
+    read -r -p "Do you want Fail2ban ban alerts on your phone?
+Sends the jail name and the banned IP to ntfy.sh, an external service (y/n) [n] " answer
+    case "$answer" in
+    [Yy]*)
+        failure_message="cannot generate the ntfy topic"
+        alert_topic="gateproxy-alert-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+        info "Fail2ban ntfy alerts: YES"
+        ;;
+    [Nn]*|"")
+        info "Fail2ban ntfy alerts: NO"
+        break
+        ;;
+    *)
+        echo
+        info "answer y or n -retry"
+        ;;
+    esac
+done
+
 failure_message="cannot apply Squid ports"
 apply_squid_ports
 
@@ -1533,6 +1562,9 @@ WAN_IFACE=$wan_iface
 
 # Backup
 BACKUP_DIR=/etc/bak/gateproxy
+
+# Fail2ban alerts
+NTFY_TOPIC=$alert_topic
 # =============================================================================
 ENV
     then
@@ -2173,6 +2205,8 @@ failure_message="cannot install packages with apt"
 retry_cmd "install packages" apt install -y fail2ban || { report_failure; exit 1; }
 failure_message="cannot copy jail.local"
 cp "$gp_path/conf/fail2ban/jail.local" /etc/fail2ban/jail.local
+failure_message="cannot copy ntfy.conf"
+cp "$gp_path/conf/fail2ban/ntfy.conf" /etc/fail2ban/action.d/ntfy.conf
 failure_message="cannot edit fail2ban.conf"
 sed -i 's/^#\?allowipv6 *= *.*/allowipv6 = 0/' /etc/fail2ban/fail2ban.conf
 failure_message="cannot enable fail2ban.service"
@@ -2516,10 +2550,8 @@ cat > /etc/logrotate.d/iptables <<'EOF'
     create 640 root adm
 }
 EOF
-failure_message="cannot write gpwatch logrotate"
-sed 's/iptables/gpwatch/' /etc/logrotate.d/iptables > /etc/logrotate.d/gpwatch
-chmod 644 /etc/logrotate.d/iptables /etc/logrotate.d/gpwatch
-chown root:root /etc/logrotate.d/iptables /etc/logrotate.d/gpwatch
+chmod 644 /etc/logrotate.d/iptables
+chown root:root /etc/logrotate.d/iptables
 # Default: leave /tmp and shared-memory mounts unchanged; see README.
 # Read-only shared memory is independent of the two /tmp alternatives.
 #echo 'none /run/shm tmpfs defaults,ro 0 0' | tee -a /etc/fstab &> /dev/null # Optional
@@ -2663,8 +2695,6 @@ failure_message="cannot update the project cron file"
 [ ! -f "$scr_root/blackusb.sh" ] || \
     cron_d_set "/etc/scr/blackusb.sh" "@reboot root /etc/scr/blackusb.sh --off"
 failure_message="cannot update the project cron file"
-cron_d_set "/etc/scr/gpwatch.sh" "* * * * * root /etc/scr/gpwatch.sh"
-failure_message="cannot update the project cron file"
 [ ! -f "$scr_root/cleaner.sh" ] || \
     cron_d_set "/etc/scr/cleaner.sh" "@weekly root /etc/scr/cleaner.sh"
 failure_message="cannot wait before the next attempt"
@@ -2717,6 +2747,11 @@ failure_message="cannot update system packages"
 upgrade
 
 echo ""
+if [ -n "$alert_topic" ]; then
+    echo "ntfy topic: $alert_topic"
+    echo "Install free 'ntfy' app (Android/iOS) and subscribe to it"
+    echo ""
+fi
 echo "Done. Press ENTER to Reboot"
 echo "after reboot, run:"
 echo "systemctl list-units --type service --state running,failed"
