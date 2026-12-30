@@ -98,6 +98,7 @@ echo Detected time zone: %def_timezone%
 set "chg="
 set /p "chg=Modify it? y/n (Default: Enter = N): "
 if /i "%chg%"=="y" set /p "timezone=Enter time zone, e.g. Central Standard Time (Mexico), SA Pacific Standard Time: "
+if defined timezone set "timezone=%timezone:)=^)%"
 
 for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "(Get-LocalUser -Name $env:USERNAME).PrincipalSource"`) do set "acctsource=%%a"
 if /i "%acctsource%"=="MicrosoftAccount" (

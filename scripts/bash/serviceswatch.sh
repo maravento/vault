@@ -160,6 +160,11 @@ dhcp_reload_in_progress() {
     return 1
 }
 
+# Maintenance scripts stop their services while holding their lock
+lock_held() {
+    [ -e "$1" ] && ! flock -n "$1" true
+}
+
 # Returns 0 when the last attempt on this service is recent
 on_cooldown() {
     local last_attempt
@@ -247,6 +252,10 @@ check_service() {
     if [ "$service" = pydhcpd ] && dhcp_reload_in_progress; then
         return 0
     fi
+    case "$service" in
+        suricata|evebox) lock_held /var/lock/suricata-maintenance.lock && return 0 ;;
+        unifi|uosserver) lock_held /var/lock/unifisetup.lock && return 0 ;;
+    esac
     recover "$service" "is down"
 }
 

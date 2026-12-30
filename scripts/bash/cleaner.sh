@@ -145,6 +145,17 @@ start=$(date +%s)
 
 search_path="${1:-/}"
 
+if [ ! -e "$search_path" ]; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: search path not found -abort" >&2
+    exit 1
+fi
+if [ -d "$search_path" ]; then
+    IFS= read -r -d '' search_path < <(realpath -ez -- "$search_path" 2>/dev/null) || {
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: search path not found -abort" >&2
+        exit 1
+    }
+fi
+
 deleted_count=0
 while IFS= read -r -d '' junk_file; do
     if rm -f "$junk_file" 2>>/var/log/cleaner.log; then

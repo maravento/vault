@@ -10,6 +10,7 @@
 # Creates, starts, stops and deletes Cloudflare Tunnels, and manages their
 # cron autostart entry. Configuration and credentials are stored under
 # ~/.cloudflared/.
+# The log is cleared at startup.
 #
 # USAGE:
 # COMMAND                      ACTION
@@ -20,7 +21,7 @@
 # bash cftunnel.sh --status    Show status
 # bash cftunnel.sh --delete    Delete tunnel
 #
-# LOG: ~/.cloudflared/preflight.log, cleared at startup
+# LOG: ~/.cloudflared/preflight.log
 #
 ################################################################################
 

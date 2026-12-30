@@ -114,7 +114,7 @@ local_interface() {
 is_interfaces() {
     local failure_message="cannot configure the network interfaces"
     if ip link show eth0 &>/dev/null; then
-        abort "ethX naming found; see Minimum Requirements -abort"
+        abort "interface eth0 found; see README, Network -abort"
     elif ! check_wired_interfaces; then
         exit 1
     else
@@ -625,6 +625,7 @@ cron_d_set() (
 
 log "INFO: Checking for conflicting pre-installed packages..."
 failure_message="cannot check conflicting packages"
+
 # ------------------------------------------------------------------------------
 # PREFLIGHT CHECKS
 # ------------------------------------------------------------------------------
@@ -1023,7 +1024,7 @@ echo ""
 failure_message="cannot set the server hostname"
 hostnamectl set-hostname "$HOSTNAME"
 failure_message="cannot edit Gateproxy config files"
-find "$gp_path/conf" -type f -print0 | xargs -0 -I "{}" sed -i "s:gateproxy:$HOSTNAME:g" "{}"
+sed -i "s:gateproxy:$HOSTNAME:g" "$gp_path/conf/squid/squid.conf"
 # changing name user account in config files
 find "$gp_path/conf" -type f -print0 | xargs -0 -I "{}" sed -i "s:your_user:$local_user:g" "{}"
 # changing user home path in config files
@@ -1997,10 +1998,8 @@ failure_message="cannot download $(basename "${download_url%%\?*}")"
 retry_cmd "download setup-repos.sh" curl -fL --connect-timeout 15 --max-time 60 -o setup-repos.sh "$download_url" || { report_failure; exit 1; }
 log "SAVED: setup-repos.sh"
 download_url=""
-failure_message="cannot set permissions on setup-repos.sh"
-chmod +x setup-repos.sh
 failure_message="cannot run setup-repos.sh"
-echo "y" | ./setup-repos.sh
+echo "y" | bash setup-repos.sh
 failure_message="cannot update system packages"
 upgrade
 failure_message="cannot install packages with apt"
@@ -2022,9 +2021,7 @@ for module in servicemon nic; do
     log "INFO: Installing $module module..."
     if retry_cmd "download helper script" wget -q -O "$gp_path/${module}.sh" --timeout=15 --tries=1 "https://raw.githubusercontent.com/maravento/vault/refs/heads/master/scripts/bash/${module}.sh"; then
         log "SAVED: ${module}.sh"
-        failure_message="cannot set permissions on ${module}.sh"
-        chmod +x "$gp_path/${module}.sh"
-        "$gp_path/${module}.sh" --install || warn "$module module install failed -alert"
+        bash "$gp_path/${module}.sh" --install || warn "$module module install failed -alert"
         failure_message="cannot remove ${module}.sh"
         rm -f "$gp_path/${module}.sh"
     else
@@ -2038,13 +2035,11 @@ retry_cmd "install packages" apt install -y rsync nbtscan libcgi-session-perl li
 if (cd "$gp_path" && retry_cmd "clone project sources" git clone https://github.com/maravento/proxymon); then
     if cd "$gp_path/proxymon"; then
         if [ -f pmsetup.sh ]; then
-            failure_message="cannot set permissions on pmsetup.sh"
-            chmod +x pmsetup.sh
             if ! PROXYMON_LAN="$lan_iface" PROXYMON_SERVER_IP="$server_ip" \
                 PROXYMON_BANDATA_DNS="$server_ip" \
                 PROXYMON_CONFIRM_CONFIG_CHANGES=yes \
                 PROXYMON_SQUID_MGR_PORT="${squid_port:-3128}" \
-                PROXYMON_SQUID_INTERCEPT_PORT="$squid_intercept_port" ./pmsetup.sh --install; then
+                PROXYMON_SQUID_INTERCEPT_PORT="$squid_intercept_port" bash pmsetup.sh --install; then
                 warn "pmsetup.sh install failed -alert"
             fi
         else
@@ -2156,9 +2151,7 @@ failure_message="cannot download $(basename "${download_url%%\?*}")"
 retry_cmd "download ffsupdate.sh" wget -O "$gp_path/scr/ffsupdate.sh" --timeout=15 --tries=1 "$download_url" || { report_failure; exit 1; }
 log "SAVED: ffsupdate.sh"
 download_url=""
-failure_message="cannot set permissions on ffsupdate.sh"
-chmod +x "$gp_path/scr/ffsupdate.sh"
-"$gp_path/scr/ffsupdate.sh" || warn "ffsupdate failed; FreeFileSync absent -alert"
+bash "$gp_path/scr/ffsupdate.sh" || warn "ffsupdate failed; FreeFileSync absent -alert"
 failure_message="cannot update the project cron file"
 cron_d_set "/etc/scr/ffsupdate.sh" "@weekly root /etc/scr/ffsupdate.sh"
 failure_message="cannot wait before the next attempt"
@@ -2236,12 +2229,10 @@ cd "$(dirname "$gp_path")"
 failure_message="cannot download the Suridata repository"
 if retry_cmd "download project sources" python3 gitfolder.py https://github.com/maravento/vault/suridata; then
     if [ -f "$suridata_path/surisetup.sh" ]; then
-        failure_message="cannot set permissions on surisetup.sh"
-        chmod +x "$suridata_path/surisetup.sh"
         failure_message="cannot install suridata"
         if ! (cd "$suridata_path" && SURIDATA_WAN_IFACE="$wan_iface" \
             SURIDATA_LAN_IFACE="$lan_iface" SURIDATA_SERVER_IP="$server_ip" \
-            ./surisetup.sh --install); then
+            bash surisetup.sh --install); then
             warn "surisetup.sh install failed -alert"
         fi
         dump_module_log "$suridata_path/surisetup.log" "suridata"

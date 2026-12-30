@@ -411,14 +411,19 @@ if [ "${#new_sids[@]}" -gt 0 ]; then
     # safe to over-match (e.g. SID 201787 also matches inside 2017871) --
     # jq's exact-key lookup below still discards anything that isn't a
     # real match, this step only cuts down how much jq has to parse.
-    printf '"signature_id":%s\n' "${new_sids[@]}" > "$sid_grep_file"
-    # grep's exit status is discarded on purpose: no match means the SID has
-    # no history in eve.json, which is normal. Only jq's status is read, so
-    # the two cases stay apart.
-    grep -aF -f "$sid_grep_file" "$eve_log" > "$backfill_raw_file" || true
+    # grep exits 1 when the SID has no history in eve.json, which is normal.
+    # Anything above 1, or an incomplete pattern file, leaves the rescan pending.
+    grep_status=2
+    if printf '"signature_id":%s\n' "${new_sids[@]}" > "$sid_grep_file"; then
+        grep -aF -f "$sid_grep_file" "$eve_log" > "$backfill_raw_file"
+        grep_status=$?
+    fi
     # eve.json holds one event per line, so a damaged line is read as text and
     # skipped. Without this a single damaged line would discard the whole scan.
-    backfill_ips=$(jq -rR --slurpfile sids "$new_sid_map_file" --argjson networks "$local_ranges" --arg ipv4_re "$UH_IPV4" '
+    if (( grep_status > 1 )); then
+        backfill_failed=1
+        log "WARNING: cannot search eve.json for new SIDs -alert"
+    elif ! backfill_ips=$(jq -rR --slurpfile sids "$new_sid_map_file" --argjson networks "$local_ranges" --arg ipv4_re "$UH_IPV4" '
         def loc:
             if type != "string" then false
             elif (test($ipv4_re) | not) then false
@@ -439,7 +444,10 @@ if [ "${#new_sids[@]}" -gt 0 ]; then
               elif (.dest_ip|loc) then .src_ip
               else empty end
           end
-    ' "$backfill_raw_file" 2>>"$log_file") || backfill_failed=1
+    ' "$backfill_raw_file" 2>>"$log_file"); then
+        backfill_failed=1
+        log "WARNING: jq failed rescanning eve.json for new SIDs -alert"
+    fi
     if (( backfill_failed == 0 )); then
         backfill_bad=$(printf '%s\n' "$backfill_ips" | grep -c '^!$') || backfill_bad=0
         if (( backfill_bad > 0 )); then
@@ -453,11 +461,7 @@ fi
 # the SID list only advances when its rescan finished: a failed backfill stays
 # pending so the next run retries it, same criterion the eve scan uses
 if (( backfill_failed )); then
-    log "WARNING: jq failed rescanning eve.json for new SIDs -alert"
     log "WARNING: new SIDs pending; retry next run -alert"
-elif ! printf '%s\n' "${drop_sids[@]}" > "$sids_file"; then
-    log "WARNING: cannot update $(basename "$sids_file") -alert"
-    log "WARNING: SID list may be incomplete -alert"
 fi
 
 # EVE JSON
@@ -537,41 +541,54 @@ if (( read_failed )); then
     log "WARNING: cannot read eve.json; retry next run -alert"
 elif (( jq_failed )); then
     log "WARNING: eve.json parse failed; retry next run -alert"
-else
-    printf '%s %s\n' "$(( last_offset + eve_bytes ))" "$current_identity" > "$offset_file"
 fi
 
 new_ips=$(printf '%s\n%s\n' "$new_ips" "$backfill_ips" | sed '/^$/d' | sort -u)
 
 # NEW IPS
-# Appends the valid, not-yet-listed, non-excluded IPs to blocksuri.txt
-added=0
+# Merges the valid, not-yet-listed, non-excluded IPs into blocksuri.txt. The
+# list is replaced whole, so a failed write never leaves a cut address in it.
+added_ips=()
+write_failed=0
 if [ -n "$new_ips" ]; then
     while IFS= read -r ip; do
         [ -z "$ip" ] && continue
         [[ "$ip" =~ $UH_IPV4 ]] || continue
         is_excluded_ipv4 "$ip" && continue
         grep -qxF "$ip" "$out_file" 2>/dev/null && continue
-        if ! echo "$ip" >> "$out_file"; then
-            log "WARNING: cannot add $ip to blocksuri.txt -alert"
-            continue
-        fi
-        log "INFO: $ip added to blocksuri.txt"
-        (( added++ )) || true
+        added_ips+=("$ip")
     done <<< "$new_ips"
 fi
 
-if (( added > 0 )); then
-    log "INFO: $added new IP(s) added"
+if (( ${#added_ips[@]} > 0 )); then
     # Comments stay on top in their order; only the addresses are sorted
     sorted_file=$(mktemp "${out_file}.XXXXXX") || {
         log "ERROR: cannot create blocklist temporary file -abort"
         exit 1
     }
-    if ! { { grep '^#' "$out_file"; grep -v '^#' "$out_file" | sort -t . -k1,1n -k2,2n -k3,3n -k4,4n; } > "$sorted_file" \
-        && chmod 600 "$sorted_file" && mv -fT -- "$sorted_file" "$out_file"; }; then
+    if { grep '^#' "$out_file"; grep -hv '^#' "$out_file" <(printf '%s\n' "${added_ips[@]}") | sort -t . -k1,1n -k2,2n -k3,3n -k4,4n; } > "$sorted_file" \
+        && chmod 600 "$sorted_file" && mv -fT -- "$sorted_file" "$out_file"; then
+        for ip in "${added_ips[@]}"; do
+            log "INFO: $ip added to blocksuri.txt"
+        done
+        log "INFO: ${#added_ips[@]} new IP(s) added"
+    else
         rm -f "$sorted_file"
-        log "WARNING: cannot sort $(basename "$out_file") -alert"
+        write_failed=1
+        log "WARNING: cannot update $(basename "$out_file") -alert"
+    fi
+fi
+
+# STATE
+# Advances only when every new address is on the list, so a failed write is
+# retried on the next run
+if (( write_failed == 0 )); then
+    if (( read_failed == 0 && jq_failed == 0 )); then
+        printf '%s %s\n' "$(( last_offset + eve_bytes ))" "$current_identity" > "$offset_file"
+    fi
+    if (( backfill_failed == 0 )) && ! printf '%s\n' "${drop_sids[@]}" > "$sids_file"; then
+        log "WARNING: cannot update $(basename "$sids_file") -alert"
+        log "WARNING: SID list may be incomplete -alert"
     fi
 fi
 

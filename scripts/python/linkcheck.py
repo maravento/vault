@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # maravento.com
+# FILE: linkcheck.py
 """
 ------------
 linkcheck.py
 ------------
-FILE: linkcheck.py
 Recursively crawls a public website and detects broken links.
 Classifies every error by type: HTTP errors (4xx/5xx),
 broken redirects, timeouts, SSL failures, DNS failures,
@@ -157,11 +157,18 @@ def collect_links(resp, domain):
                                for x in ("xml", "rss", "atom"))
                   else "html.parser")
         soup = BeautifulSoup(resp.text, parser)
-        final_url = resp.url
         links = set()
+        # Relative links resolve against <base href> when the page has one
+        base_url = resp.url
+        base_tag = soup.find("base", href=True)
+        if base_tag and parser == "html.parser":
+            try:
+                base_url = urljoin(resp.url, base_tag["href"])
+            except ValueError:
+                pass
         for tag in soup.find_all("a", href=True):
             try:
-                href = urljoin(final_url, tag["href"])
+                href = urljoin(base_url, tag["href"])
                 norm = normalize_url(href)
                 if norm.startswith("http") and same_domain(norm, domain):
                     path = urlparse(norm).path.lower()

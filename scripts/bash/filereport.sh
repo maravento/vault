@@ -200,7 +200,7 @@ report_file="${report_dir}/filereport_$(date +%F-%H_%M_%S).html"
 # Collect the file inventory used to build the report
 scan_list=$(mktemp)
 trap 'rm -f "$scan_list"' EXIT
-if ! find "$targetfolder" \( -fstype proc -o -fstype sysfs \) -prune -o -type f -printf '%s\t%p\0' 2>/dev/null |
+if ! find -H "$targetfolder" \( -fstype proc -o -fstype sysfs \) -prune -o -type f -printf '%s\t%p\0' 2>/dev/null |
     while IFS= read -r -d '' record; do
         size=${record%%$'\t'*}
         name=${record#*$'\t'}

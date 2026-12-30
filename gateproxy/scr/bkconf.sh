@@ -269,6 +269,7 @@ for backup_item in \
     /etc/cron.d/gateproxy \
     /etc/logrotate.d/rsyslog \
     /etc/suricata \
+    /etc/fail2ban \
     /etc/sarg
 do
     if [ -e "$backup_item" ]; then

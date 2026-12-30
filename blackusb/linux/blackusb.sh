@@ -379,7 +379,7 @@ trigger() {
         [[ -z ${serials[$device_index]} ]] || string="${string}, ATTR{serial}==\"${serials[$device_index]}\""
         match="${string}, ENV{ACTION}==\"add\""
 
-        if [[ !("$rulevar" =~ .*"$match".*) ]]; then
+        if [[ "${ACTION:-}" != 'remove' && !("$rulevar" =~ .*"$match".*) ]]; then
             [[ -z ${products_name[$device_index]} ]] || string+=", Name=${products_name[$device_index]}"
             newdevice+="${newdevice:+; }${string}"
         fi

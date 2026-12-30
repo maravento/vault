@@ -228,6 +228,33 @@ if (!in_array($tab, $allowed_tabs)) $tab = 'lan';
 </div>
 
 <script>
+// Spanish when the main browser language is Spanish, English otherwise.
+// Keys are the English texts; a text without an entry is shown as written.
+var ES=/^es\b/i.test((navigator.languages&&navigator.languages[0])||navigator.language||'')?{
+  "LAN Devices & Watched Ports": "Equipos de la LAN y puertos vigilados",
+  "Toggle light/dark theme": "Cambiar tema claro/oscuro",
+  "Ports": "Puertos"
+}:null;
+function tx(text,values){
+  var out=(ES&&ES[text])||String(text);
+  return values?out.replace(/\{(\w+)\}/g,function(mark,key){return key in values?values[key]:mark}):out;
+}
+if(ES){
+  document.documentElement.lang='es';
+  var uiNodes=document.createTreeWalker(document.documentElement,NodeFilter.SHOW_TEXT);
+  while(uiNodes.nextNode()){
+    var uiText=uiNodes.currentNode.data.trim();
+    if(ES[uiText])uiNodes.currentNode.data=uiNodes.currentNode.data.replace(uiText,ES[uiText]);
+  }
+  ['title','placeholder','aria-label','label'].forEach(function(name){
+    document.querySelectorAll('['+name+']').forEach(function(node){
+      if(ES[node.getAttribute(name)])node.setAttribute(name,ES[node.getAttribute(name)]);
+    });
+  });
+}
+</script>
+
+<script>
     function updateClock() {
         // Local time, not toISOString() (which is always UTC and reads
         // hours ahead/behind the system clock outside UTC timezones).

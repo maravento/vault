@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # maravento.com
+# FILE: emailscan.py
 """
 ------------
 emailscan.py
 ------------
-FILE: emailscan.py
 Recursively crawls a public website and reports every page
 where a given email address appears in the HTML source.
 Follows all internal links up to a configurable page limit.
@@ -88,9 +88,17 @@ def process_page(url, email, session, is_start):
         links = set()
         # The start page may redirect: its final domain is the one to crawl
         domain = urlparse(resp.url if is_start else url).netloc
+        # Relative links resolve against <base href> when the page has one
+        base_url = resp.url
+        base_tag = soup.find("base", href=True)
+        if base_tag:
+            try:
+                base_url = urljoin(resp.url, base_tag["href"])
+            except ValueError:
+                pass
         for tag in soup.find_all("a", href=True):
             try:
-                href = urljoin(resp.url, tag["href"])
+                href = urljoin(base_url, tag["href"])
                 norm = normalize_url(href)
                 if norm.startswith("http") and same_domain(norm, domain):
                     path = urlparse(norm).path.lower()

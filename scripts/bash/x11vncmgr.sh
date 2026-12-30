@@ -8,6 +8,8 @@
 #
 # DESCRIPTION: Manages x11vnc as a systemd service: install, uninstall, start,
 # stop, status and restart. Must be run as root.
+# The log holds this script's own actions and is rewritten on each run.
+# The daemon writes its own output to x11vnc_log_file, a different file.
 #
 # USAGE:
 # COMMAND                             ACTION
@@ -29,9 +31,7 @@
 #   --status     Show whether the service is active and the port is listening
 #   Run with no arguments for an interactive menu with the same options.
 #
-# LOG: /var/log/x11vncmgr.log, this script's own actions, rewritten each run
-#      x11vnc_log_file below is a different file: the daemon's own output,
-#      passed to x11vnc with -o, not this script's log
+# LOG: /var/log/x11vncmgr.log
 #
 ################################################################################
 

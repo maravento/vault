@@ -496,7 +496,7 @@ select_model() {
         selected_model=""
         info "model selection cancelled -skip"
         return 0
-    elif [[ "$choice" =~ $UH_UINT ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "${#available_models[@]}" ]; then
+    elif [[ "$choice" =~ $UH_UINT ]] && [ "${#choice}" -le 5 ] && [ "$choice" -ge 1 ] && [ "$choice" -le "${#available_models[@]}" ]; then
         selected_model="${available_models[$((choice-1))]%%|*}"
     else
         err "Invalid selection -abort"
@@ -874,7 +874,7 @@ remove_model() {
     read -rp " -> Select model to remove [0-${#models_list[@]}]: " choice
     echo ""
 
-    if [[ "$choice" =~ $UH_UINT ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "${#models_list[@]}" ]; then
+    if [[ "$choice" =~ $UH_UINT ]] && [ "${#choice}" -le 5 ] && [ "$choice" -ge 1 ] && [ "$choice" -le "${#models_list[@]}" ]; then
         local model_to_remove="${models_list[$((choice-1))]}"
         read -rp " Remove model '$model_to_remove'? [y/N]: " confirm
         if [[ "$confirm" =~ ^[yY]$ ]]; then
@@ -2416,7 +2416,7 @@ update_components() {
     step "Updating AI Stack Components"
 
     if [ ! -f "${aibase_dir}/docker-compose.yml" ]; then
-        err "Stack missing; run: ./aistack.sh --install -abort"
+        err "Stack missing; run: sudo bash aistack.sh --install -abort"
         return 1
     fi
 
@@ -2552,7 +2552,7 @@ install_all() {
     echo -e " ${text_dim}View logs: cd ${aibase_dir} && docker compose logs -f${text_reset}"
     echo -e " ${text_dim}Stop stack: cd ${aibase_dir} && docker compose down${text_reset}"
     echo -e " ${text_dim}Start stack: cd ${aibase_dir} && docker compose up -d${text_reset}"
-    echo -e " ${text_dim}View status: ./aistack.sh --status${text_reset}"
+    echo -e " ${text_dim}View status: sudo bash aistack.sh --status${text_reset}"
     echo ""
     echo -e " ${text_bold}${text_green}++++++++++++++++++++++++++++++++++++++++++++++++++++++${text_reset}"
     echo ""

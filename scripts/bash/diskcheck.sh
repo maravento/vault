@@ -7,6 +7,7 @@
 # FILE: diskcheck.sh
 # DESCRIPTION: Checks temperature, SMART status and degradation indicators on
 # HDD, SSD and NVMe. Sends a desktop alert and logs to syslog on any issue.
+# Writes the log to file and screen.
 # Requires: inxi, smartmontools, util-linux, libnotify-bin
 #
 # USAGE:
@@ -14,10 +15,9 @@
 # sudo bash diskcheck.sh  Run (no arguments)
 #
 # Intended to run periodically via root's crontab.
-# Log rotate: /etc/logrotate.d/diskcheck
+# Log rotate: /etc/logrotate.d/diskcheck, installed by this script
 #
-# LOG: /var/log/diskcheck.log, written to file and screen
-#      Rotation is self-installed by this script
+# LOG: /var/log/diskcheck.log
 #
 ################################################################################
 

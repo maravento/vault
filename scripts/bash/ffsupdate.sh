@@ -8,12 +8,13 @@
 #
 # DESCRIPTION: Downloads and silently installs the latest FreeFileSync
 # release. Run as root, intended for cron/unattended use.
+# The log is rewritten on each run.
 #
 # USAGE:
 # COMMAND                 ACTION
 # sudo bash ffsupdate.sh  Run (no arguments)
 #
-# LOG: /var/log/ffsupdate.log (rewritten on each run)
+# LOG: /var/log/ffsupdate.log
 #
 ################################################################################
 

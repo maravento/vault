@@ -348,16 +348,32 @@ try {
         '--create' { Create-Tunnel }
         '--start' {
             Preflight
-            foreach ($name in @(Require-Tunnels)) { if (Confirm "Start tunnel '$name'?") { Start-Tunnel $name } }
+            $failed = $false
+            foreach ($name in @(Require-Tunnels)) {
+                try { if (Confirm "Start tunnel '$name'?") { Start-Tunnel $name } }
+                catch { $failed = $true; Log "WARNING: $($_.Exception.Message) -alert" }
+            }
+            if ($failed) { throw 'some tunnels did not start' }
         }
         '--startall' {
             Preflight
-            foreach ($name in @(Require-Tunnels)) { Start-Tunnel $name $false; Start-Sleep -Seconds 5 }
+            $failed = $false
+            foreach ($name in @(Require-Tunnels)) {
+                try { Start-Tunnel $name $false }
+                catch { $failed = $true; Log "WARNING: $($_.Exception.Message) -alert" }
+                Start-Sleep -Seconds 5
+            }
             Set-Autostart $true
+            if ($failed) { throw 'some tunnels did not start' }
         }
         '--stop' {
             Set-Autostart $false
-            foreach ($name in @(Get-Tunnels)) { Stop-Tunnel $name }
+            $failed = $false
+            foreach ($name in @(Get-Tunnels)) {
+                try { Stop-Tunnel $name }
+                catch { $failed = $true; Log "WARNING: $($_.Exception.Message) -alert" }
+            }
+            if ($failed) { throw 'some tunnels did not stop' }
         }
         '--status' {
             foreach ($name in @(Require-Tunnels)) {

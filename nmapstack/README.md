@@ -314,8 +314,7 @@ apt-get install -y nmap xsltproc iproute2 util-linux grep sed coreutils
 
 ```bash
 wget -q https://raw.githubusercontent.com/maravento/vault/master/nmapstack/linux/nreport.sh -O nreport.sh
-chmod +x nreport.sh
-sudo ./nreport.sh
+sudo bash nreport.sh
 ```
 
 ### HOW IT WORKS
@@ -660,10 +659,10 @@ sudo bash nwatchsetup.sh
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      Shows daemon status, the listener on port <code>9777</code>, and the last ten lines of <code>/var/log/nwatch.log</code>. Also shows configured interfaces, the selected ports mode and target, and device and port counts. Port counts include all stored modes and targets.
+      Shows daemon status, the listener on port <code>9777</code>, and the last ten lines of <code>/var/log/nwatch.log</code>. Also shows configured interfaces, the selected ports mode and target, and device and port counts. Port counts include only the active mode, with all its stored targets.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      Muestra el estado de los demonios, la escucha del puerto <code>9777</code> y las últimas diez líneas de <code>/var/log/nwatch.log</code>. También muestra las interfaces configuradas, el modo y destino seleccionados, y los recuentos de dispositivos y puertos. El recuento de puertos incluye todos los modos y destinos almacenados.
+      Muestra el estado de los demonios, la escucha del puerto <code>9777</code> y las últimas diez líneas de <code>/var/log/nwatch.log</code>. También muestra las interfaces configuradas, el modo y destino seleccionados, y los recuentos de dispositivos y puertos. El recuento de puertos incluye solo el modo activo, con todos sus destinos almacenados.
     </td>
   </tr>
 </table>
@@ -723,9 +722,9 @@ sudo bash nwatchsetup.sh
 ##### Switching Modes
 
 ```bash
-sudo /var/www/nwatch/tools/nwatchports.sh --mode server
-sudo /var/www/nwatch/tools/nwatchports.sh --mode target 192.168.1.10
-sudo /var/www/nwatch/tools/nwatchports.sh --list
+sudo bash /var/www/nwatch/tools/nwatchports.sh --mode server
+sudo bash /var/www/nwatch/tools/nwatchports.sh --mode target 192.168.1.10
+sudo bash /var/www/nwatch/tools/nwatchports.sh --list
 ```
 
 | Description | Descripción |

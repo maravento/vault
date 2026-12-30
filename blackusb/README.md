@@ -73,17 +73,17 @@ FILE: blackusb/README.md
 
 ```bash
 git clone --depth=1 https://github.com/maravento/vault.git
-cd vault/blackusb
+cd vault/blackusb/linux
 
 # or
 
 wget -qO gitfolder.py https://raw.githubusercontent.com/maravento/vault/master/scripts/python/gitfolder.py
 chmod +x gitfolder.py
 python3 gitfolder.py https://github.com/maravento/vault/blackusb
+cd blackusb/linux
 
 # Activate (generates the whitelist from the connected devices)
 
-cd blackusb/linux
 sudo bash blackusb.sh --on
 ```
 
@@ -94,7 +94,7 @@ Example:
 `blackusb.sh --show`
 
 ```bash
-sudo /path_to/blackusb.sh --show
+sudo bash /path_to/blackusb.sh --show
  0 Name=xHCI Host Controller, Vendor=1d6b, Product=0003, Serial=0022:00:14.0
  1 Vendor=8087, Product=07dc
  2 Name=USB2.0-CRW, Vendor=0bda, Product=0129, Serial=20100001396000000

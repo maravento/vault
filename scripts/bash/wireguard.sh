@@ -226,7 +226,7 @@ install_wireguard_server() {
         fi
 
         # List numbered network interfaces, excluding 'lo'
-        interfaces=$(ip -o link | awk '$2 != "lo:" {print $2, $(NF-2)}' | sed 's_: _ _')
+        interfaces=$(ip -o link | awk '$2 != "lo:" {print $2, $(NF-2)}' | sed -E 's_(@[^ ]*)?: _ _')
 
         # Show numbered interfaces
         echo "Available network interfaces:"

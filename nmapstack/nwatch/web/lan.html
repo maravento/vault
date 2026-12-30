@@ -281,6 +281,63 @@ FILE: web/lan.html
 </div>
 
 <script>
+// Spanish when the main browser language is Spanish, English otherwise.
+// Keys are the English texts; a text without an entry is shown as written.
+var ES=/^es\b/i.test((navigator.languages&&navigator.languages[0])||navigator.language||'')?{
+  "NWatch - LAN Devices": "NWatch - Equipos de la LAN",
+  "🌐 LAN Devices": "🌐 Equipos de la LAN",
+  "Search IP, MAC, vendor, hostname...": "Buscar IP, MAC, fabricante, nombre...",
+  "All interfaces": "Todas las interfaces",
+  "Online": "En línea",
+  "Offline": "Fuera de línea",
+  "ONLINE": "EN LÍNEA",
+  "OFFLINE": "FUERA DE LÍNEA",
+  "All status": "Todos los estados",
+  "Refresh: 5s": "Actualizar: 5s",
+  "Refresh: 15s": "Actualizar: 15s",
+  "Refresh: 30s": "Actualizar: 30s",
+  "Refresh: 60s": "Actualizar: 60s",
+  "Reload now": "Recargar ahora",
+  "🔄 Reload": "🔄 Recargar",
+  "Export visible rows": "Exportar las filas visibles",
+  "⬇ Export": "⬇ Exportar",
+  "Click to pause/resume auto-refresh": "Clic para pausar o reanudar la actualización",
+  "LIVE": "EN VIVO",
+  "PAUSED": "EN PAUSA",
+  "Loading...": "Cargando...",
+  "Status": "Estado",
+  "Date": "Fecha",
+  "Interface": "Interfaz",
+  "Vendor": "Fabricante",
+  "Hostname": "Nombre de equipo",
+  "Loading devices...": "Cargando equipos...",
+  "Error loading devices": "No se pudieron cargar los equipos",
+  "No devices discovered yet": "Todavía no se han detectado equipos",
+  "No devices match the current filters": "Ningún equipo coincide con los filtros",
+  "First seen: {date}": "Visto por primera vez: {date}",
+  "{total} devices — {online} online, {offline} offline": "{total} equipos — {online} en línea, {offline} fuera de línea",
+  "{shown} of {total} devices — {online} online, {offline} offline": "{shown} de {total} equipos — {online} en línea, {offline} fuera de línea"
+}:null;
+function tx(text,values){
+  var out=(ES&&ES[text])||String(text);
+  return values?out.replace(/\{(\w+)\}/g,function(mark,key){return key in values?values[key]:mark}):out;
+}
+if(ES){
+  document.documentElement.lang='es';
+  var uiNodes=document.createTreeWalker(document.documentElement,NodeFilter.SHOW_TEXT);
+  while(uiNodes.nextNode()){
+    var uiText=uiNodes.currentNode.data.trim();
+    if(ES[uiText])uiNodes.currentNode.data=uiNodes.currentNode.data.replace(uiText,ES[uiText]);
+  }
+  ['title','placeholder','aria-label','label'].forEach(function(name){
+    document.querySelectorAll('['+name+']').forEach(function(node){
+      if(ES[node.getAttribute(name)])node.setAttribute(name,ES[node.getAttribute(name)]);
+    });
+  });
+}
+</script>
+
+<script>
 var ALL = [];
 var CUR = [];
 var sortKey = 'ip';
@@ -304,7 +361,7 @@ async function loadDevices() {
         applyFilters();
     } catch (e) {
         if (e.name === 'AbortError') return;
-        document.getElementById('summary').textContent = 'Error loading devices';
+        document.getElementById('summary').textContent = tx('Error loading devices');
     }
 }
 
@@ -312,7 +369,7 @@ function populateIfaceFilter() {
     const sel = document.getElementById('fIface');
     const current = sel.value;
     const ifaces = [...new Set(ALL.map(d => d.iface).filter(Boolean))].sort();
-    sel.innerHTML = '<option value="">All interfaces</option>' +
+    sel.innerHTML = `<option value="">${tx('All interfaces')}</option>` +
         ifaces.map(i => `<option value="${escapeHtml(i)}">${escapeHtml(i)}</option>`).join('');
     if (ifaces.includes(current)) sel.value = current;
 }
@@ -326,7 +383,7 @@ function applyFilters() {
         if (fIface && d.iface !== fIface) return false;
         if (fStatus && d.status !== fStatus) return false;
         if (q) {
-            const hay = `${d.ip} ${d.mac} ${d.iface || ''} ${d.vendor || ''} ${d.hostname || ''} ${d.status}`.toLowerCase();
+            const hay = `${d.ip} ${d.mac} ${d.iface || ''} ${d.vendor || ''} ${d.hostname || ''} ${d.status} ${tx(d.status.toUpperCase())}`.toLowerCase();
             if (hay.indexOf(q) === -1) return false;
         }
         return true;
@@ -377,7 +434,7 @@ function renderTable() {
     const summary = document.getElementById('summary');
 
     if (CUR.length === 0) {
-        rows.innerHTML = `<tr><td colspan="7" class="empty">${ALL.length === 0 ? 'No devices discovered yet' : 'No devices match the current filters'}</td></tr>`;
+        rows.innerHTML = `<tr><td colspan="7" class="empty">${tx(ALL.length === 0 ? 'No devices discovered yet' : 'No devices match the current filters')}</td></tr>`;
     } else {
         rows.innerHTML = CUR.map(d => `
             <tr>
@@ -386,16 +443,17 @@ function renderTable() {
                 <td class="col-iface">${escapeHtml(d.iface || '-')}</td>
                 <td class="col-vendor">${escapeHtml(d.vendor || '-')}</td>
                 <td class="col-hostname">${escapeHtml(d.hostname || '-')}</td>
-                <td><span class="badge badge-${d.status}">${d.status.toUpperCase()}</span></td>
-                <td class="col-date" title="First seen: ${escapeHtml(formatDate(d.first_seen))}">${escapeHtml(formatDate(d.last_seen))}</td>
+                <td><span class="badge badge-${d.status}">${tx(d.status.toUpperCase())}</span></td>
+                <td class="col-date" title="${escapeHtml(tx('First seen: {date}', { date: formatDate(d.first_seen) }))}">${escapeHtml(formatDate(d.last_seen))}</td>
             </tr>
         `).join('');
     }
 
     const online = ALL.filter(d => d.status === 'online').length;
-    summary.textContent = CUR.length === ALL.length
-        ? `${ALL.length} devices — ${online} online, ${ALL.length - online} offline`
-        : `${CUR.length} of ${ALL.length} devices — ${online} online, ${ALL.length - online} offline`;
+    summary.textContent = tx(CUR.length === ALL.length
+        ? '{total} devices — {online} online, {offline} offline'
+        : '{shown} of {total} devices — {online} online, {offline} offline',
+        { shown: CUR.length, total: ALL.length, online, offline: ALL.length - online });
 }
 
 // String-based escaping, not document.createElement('div') + textContent:
@@ -449,7 +507,7 @@ function toggleLive() {
     if (liveOn) {
         badge.className = 'live-badge';
         dot.className   = 'live-dot pulse';
-        label.textContent = 'LIVE';
+        label.textContent = tx('LIVE');
         if (pageVisible) {
             loadDevices();
             setupRefresh();
@@ -457,7 +515,7 @@ function toggleLive() {
     } else {
         badge.className = 'live-badge paused';
         dot.className   = 'live-dot paused';
-        label.textContent = 'PAUSED';
+        label.textContent = tx('PAUSED');
         if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
     }
 }

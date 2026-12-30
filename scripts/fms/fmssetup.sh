@@ -457,18 +457,19 @@ require_desktop() {
 }
 
 restart_manager() {
-    local manager_name="$1"
-    pgrep -x "$manager_name" >/dev/null || return 0
+    local manager_name="$1" old_pids
+    old_pids=$(pgrep -x "$manager_name") || return 0
     info "restarting $manager_name; its open windows will close"
     # Nautilus exits 255 even when it closes, so its status is not read.
     "$manager_name" -q >/dev/null 2>&1 || true
     sleep 2
-    if pgrep -x "$manager_name" >/dev/null; then
+    # The MATE session relaunches Caja by itself, so only the old PIDs count.
+    if pgrep -x "$manager_name" | grep -xF "$old_pids" >/dev/null; then
         warn "$manager_name did not close; restart it by hand -alert"
         return 0
     fi
     # Caja draws the desktop, so it is relaunched; the others start on demand.
-    if [ "$manager_name" = caja ]; then
+    if [ "$manager_name" = caja ] && ! pgrep -x caja >/dev/null; then
         nohup caja --no-default-window \
             >> "$log_file" 2>&1 200>&- &
     fi

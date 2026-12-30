@@ -212,6 +212,7 @@ UH_UINT='^(0|[1-9][0-9]*)$'
 
 candidate_names=()
 candidate_addrs=()
+
 # ------------------------------------------------------------------------------
 # FUNCTIONS
 # ------------------------------------------------------------------------------
@@ -451,7 +452,10 @@ for entry in os.scandir('/proc'):
     try:
         with open(entry.path + '/cmdline', 'rb') as stream:
             args = [os.fsdecode(value) for value in stream.read().split(b'\0') if value]
-        if args and any(os.path.realpath(value) == wanted for value in args if value.startswith('/')):
+        if len(args) < 2 or os.path.basename(args[0]) not in ('bash', 'sh'):
+            continue
+        path = os.path.join(entry.path, 'cwd', args[1])
+        if os.path.realpath(path) == wanted:
             print(entry.name)
     except (OSError, ValueError):
         continue

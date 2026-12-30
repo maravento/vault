@@ -57,7 +57,7 @@ wget -qO dns.txt https://raw.githubusercontent.com/maravento/vault/master/acl/dn
 
 | List | Description | Descripción |
 | --- | --- | --- |
-| [bogons.txt](https://raw.githubusercontent.com/maravento/vault/master/acl/bogons.txt) | Reserved and unroutable IPv4 ranges, one per line. A line starting with `#` is ignored: a heading or a disabled range. | Rangos IPv4 reservados y no enrutables, uno por línea. Una línea que empieza por `#` se ignora: es un título o un rango desactivado. |
+| [bogons.txt](https://raw.githubusercontent.com/maravento/vault/master/acl/bogons.txt) | Reserved and unroutable IPv4 ranges, one per line. A line starting with `#` is ignored: a heading or a disabled range. Exception: BlackIP also applies the commented ranges. | Rangos IPv4 reservados y no enrutables, uno por línea. Una línea que empieza por `#` se ignora: es un título o un rango desactivado. Excepción: BlackIP también aplica los rangos comentados. |
 | [blockports.txt](https://raw.githubusercontent.com/maravento/vault/master/acl/blockports.txt) | Ports to block, one per line. | Puertos que se bloquean, uno por línea. |
 | [dns.txt](https://raw.githubusercontent.com/maravento/vault/master/acl/dns.txt) | Public DNS servers, one IPv4 per line. Projects use it so these servers are not blocked. A line starting with `#` is ignored. | Servidores DNS públicos, una IPv4 por línea. Los proyectos la usan para no bloquear estos servidores. Una línea que empieza por `#` se ignora. |
 

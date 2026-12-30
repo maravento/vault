@@ -22,7 +22,5 @@
 198.18.0.0/15
 # RFC5771, RFC6034, RFC2365 - Multicast
 #224.0.0.0/4
-# RFC1112 - Reserved (Class E)
+# RFC1112 - Reserved (Class E), and RFC919, RFC922 - Broadcast
 240.0.0.0/4
-# RFC919, RFC922 - Broadcast
-#255.255.255.255/32

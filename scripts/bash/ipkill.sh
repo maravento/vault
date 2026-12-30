@@ -128,7 +128,7 @@ echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: ipkill start..."
 sleep_time="10"
 
 echo "Net Interfaces:"
-ip -o link | awk '$2 != "lo:" {print $2, $(NF-2)}' | sed 's_: _ _'
+ip -o link | awk '$2 != "lo:" {print $2, $(NF-2)}' | sed -E 's_(@[^ ]*)?: _ _'
 
 read -r -p "Enter the network interface (e.g: enpXsX): " eth
 

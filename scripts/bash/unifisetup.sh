@@ -13,6 +13,7 @@
 # a direct action argument. Only considers NICs with an IPv4 address
 # assigned; IPv6-only interfaces are not detected.
 # Status checks local installation and service state without online queries.
+# The log is rewritten on each run.
 #
 # USAGE:
 # COMMAND                                       ACTION
@@ -27,7 +28,7 @@
 # sudo bash unifisetup.sh -h                    Show usage
 # sudo bash unifisetup.sh --help                Show usage
 #
-# LOG: unifisetup.log, next to this script (rewritten on each run)
+# LOG: unifisetup.log, next to this script
 #
 # --install network and --update network set UniFi's JRE as the system
 # default java. Uninstalling UniFi does not change the default java back.

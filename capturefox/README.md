@@ -12,10 +12,10 @@ FILE: capturefox/README.md
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      <b>CaptureFox</b> records your screen or window, camera, microphone, and a Linux system audio input. The extension interface is entirely in English. Recordings stay in your browser until you download or delete them. No accounts, subscriptions, telemetry, or external recording servers are used.
+      <b>CaptureFox</b> records your screen or window, camera, microphone, and a Linux system audio input. The extension interface is in Spanish when the main browser language is Spanish, and in English otherwise. Recordings stay in your browser until you download or delete them. No accounts, subscriptions, telemetry, or external recording servers are used.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      <b>CaptureFox</b> graba pantalla o ventana, cámara, micrófono y una entrada de audio interno en Linux. Toda la interfaz de la extensión está en inglés. Las grabaciones permanecen en el navegador hasta que las descargas o eliminas. No utiliza cuentas, suscripciones, telemetría ni servidores externos de grabación.
+      <b>CaptureFox</b> graba pantalla o ventana, cámara, micrófono y una entrada de audio interno en Linux. La interfaz de la extensión aparece en español si el idioma principal del navegador es español, y en inglés en los demás casos. Las grabaciones permanecen en el navegador hasta que las descargas o eliminas. No utiliza cuentas, suscripciones, telemetría ni servidores externos de grabación.
     </td>
   </tr>
 </table>
@@ -250,7 +250,7 @@ python3 tools/build.py
 | Description | Descripción |
 |---|---|
 | CaptureFox is a Firefox extension with its own code, interface, and artwork. | CaptureFox es una extensión para Firefox con código, interfaz y recursos gráficos propios. |
-| The extension ID, IndexedDB name, recorder lock, and PulseAudio source/state identifiers retain their original technical names for compatibility. Visible application and virtual input labels are in English. Renaming the application does not automatically migrate data between Firefox profiles or separately loaded temporary add-ons. | Los identificadores de extensión, IndexedDB, bloqueo y fuente/estado PulseAudio conservan sus nombres técnicos originales por compatibilidad. La aplicación y la entrada virtual muestran etiquetas en inglés. Cambiar el nombre no migra automáticamente los datos entre perfiles Firefox ni complementos temporales cargados por separado. |
+| The extension ID, IndexedDB name, recorder lock, and PulseAudio source/state identifiers retain their original technical names for compatibility. The virtual input label and the extension description in Firefox are in English. Renaming the application does not automatically migrate data between Firefox profiles or separately loaded temporary add-ons. | Los identificadores de extensión, IndexedDB, bloqueo y fuente/estado PulseAudio conservan sus nombres técnicos originales por compatibilidad. La etiqueta de la entrada virtual y la descripción de la extensión en Firefox están en inglés. Cambiar el nombre no migra automáticamente los datos entre perfiles Firefox ni complementos temporales cargados por separado. |
 
 ## NOTICE
 

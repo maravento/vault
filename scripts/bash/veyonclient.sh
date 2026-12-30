@@ -240,8 +240,16 @@ echo ""
 echo "======================================"
 echo ""
 
+hostname_empty=0
 while true; do
     read -r -p "Tunnel subdomain (e.g. veyon.example.com): " hostname || exit 1
+    if [[ -z "$hostname" ]]; then
+        hostname_empty=$((hostname_empty + 1))
+        if (( hostname_empty >= 3 )); then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: tunnel subdomain cannot be empty -abort" >&2
+            exit 1
+        fi
+    fi
     if [[ ! "$hostname" =~ $UH_FQDN ]]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: invalid subdomain: '$hostname' -retry"
         continue

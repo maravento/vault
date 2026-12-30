@@ -145,6 +145,11 @@ case "$choice" in
                               --title="Save SHA256 checksum file as...")
         zenity_exit=$?
         [ "$zenity_exit" -ne 0 ] && exit 0
+        for file in "${files[@]}"; do
+            if [ "$file" -ef "$checksum_file" ]; then
+                show_error "The checksum file cannot be one of the selected files."
+            fi
+        done
         ;;
     *)
         exit 0
@@ -162,6 +167,17 @@ if [ "$choice" = "auto" ] && [ -e "$checksum_file" ]; then
         show_info "Operation cancelled."
         exit 0
     fi
+    # The previous checksum file is replaced, so it is not listed in the new one
+    for index in "${!files[@]}"; do
+        if [[ -L "${files[index]}" && ! -L "$checksum_file" ]] &&
+            [[ "$(realpath -e -- "${files[index]}")" == "$(realpath -e -- "$checksum_file")" ]]; then
+            unset 'files[index]'
+            continue
+        fi
+        [ "$(basename -- "${files[index]}")" = "$default_name" ] &&
+            [ "$(dirname -- "${files[index]}")" -ef "$(dirname -- "$checksum_file")" ] &&
+            unset 'files[index]'
+    done
 fi
 
 checksum_dir=$(dirname "$checksum_file")
@@ -173,14 +189,15 @@ out_file="$temp_dir/checksums.txt"
 for file in "${files[@]}"; do
     if [[ "$file" == "$checksum_dir"* ]]; then
         rel_path=$(realpath --relative-to="$checksum_dir" "$file")
-        printf '%s\n' "$rel_path" >> "$manifest_file"
     elif [[ "$file" != /* && "$(realpath -- "$checksum_dir")" != "$(pwd -P)" ]]; then
         rel_dir=$(realpath --relative-to="$checksum_dir" -- "$(dirname -- "$file")")
         rel_path="$rel_dir/$(basename -- "$file")"
-        printf '%s\n' "${rel_path#./}" >> "$manifest_file"
+        rel_path="${rel_path#./}"
     else
-        printf '%s\n' "$file" >> "$manifest_file"
+        rel_path="$file"
     fi
+    printf '%s\n' "$rel_path" >> "$manifest_file" ||
+        show_error "FAILED\n\nUnable to create checksum file.\nCheck that you have write permissions in the target directory."
 done
 
 (
@@ -207,7 +224,7 @@ done
 
         if hash=$(sha256sum < "$actual_file" 2>/dev/null); then
             checksum_only=$(echo "$hash" | awk '{print $1}')
-            printf '%s  %s\n' "$checksum_only" "$file_path" >> "$out_file"
+            printf '%s  %s\n' "$checksum_only" "$file_path" >> "$out_file" || exit 1
         else
             exit 1
         fi
@@ -234,7 +251,7 @@ if [ "${pipe_status[1]}" -ne 0 ]; then
     exit 0
 fi
 
-if [ "${pipe_status[0]}" -eq 0 ] && [ -s "$out_file" ] && mv -f "$out_file" "$checksum_file"; then
+if [ "${pipe_status[0]}" -eq 0 ] && [ -s "$out_file" ] && mv -fT -- "$out_file" "$checksum_file"; then
     file_count=$(wc -l < "$checksum_file")
     show_info "SUCCESS\n\nChecksum file created: $(basename "$checksum_file")\nFiles processed: $file_count\nLocation: $(dirname "$checksum_file")\n\nYou can now use this file to verify the integrity of your files."
 else

@@ -193,6 +193,7 @@ done
 # validation - one variable per thing validated; use directly with =~
 UH_IPV4='^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])$'
 UH_FQDN='^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$'
+UH_HOST='^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$'
 
 # ------------------------------------------------------------------------------
 # FUNCTIONS
@@ -806,16 +807,22 @@ case "$opt" in
         echo ""
         nmap -sn "$net" 2>/dev/null | awk '/report for/{ip=$NF; gsub(/[()]/, "", ip); name=(NF > 5 ? $5 : "")} /MAC/{printf " %-18s %s %s %s %s\n", ip, $3, $4, $5, name}' | sort -t. -k4 -n
         echo ""
+        target_empty=0
         while true; do
             read -rp "Target IP or hostname: " target
             target="${target#"${target%%[![:space:]]*}"}"
             target="${target%"${target##*[![:space:]]}"}"
             [ -n "$target" ] && break
+            target_empty=$((target_empty + 1))
+            if [ "$target_empty" -ge 3 ]; then
+                log "ERROR: target cannot be empty -abort"
+                exit 1
+            fi
             log "INFO: No target specified -retry"
         done
 
-        # Validate target format (IPv4 or FQDN)
-        if ! [[ "$target" =~ $UH_IPV4 ]] && ! [[ "$target" =~ $UH_FQDN ]]; then
+        # Validate target format (IPv4, FQDN or host name)
+        if ! [[ "$target" =~ $UH_IPV4 ]] && ! [[ "$target" =~ $UH_FQDN ]] && ! [[ "$target" =~ $UH_HOST ]]; then
             log "ERROR: Invalid target format: $target -abort"
             exit 1
         fi
