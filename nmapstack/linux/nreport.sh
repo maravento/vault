@@ -511,16 +511,16 @@ xml_to_html() (
     local xsl_error="$script_tmpdir/xsltproc_error.log"
     local default_xsl="/usr/share/nmap/nmap.xsl"
 
-    log "INFO: Converting XML to HTML: $xml -> $html"
+    log "INFO: converting $(basename "$xml")"
 
     # Verify XML file exists and is not empty
     if [ ! -f "$xml" ]; then
-        log "WARNING: XML file does not exist: $xml -alert"
+        log "WARNING: missing $(basename "$xml") -alert"
         return 1
     fi
 
     if [ ! -s "$xml" ]; then
-        log "WARNING: XML file is empty: $xml -alert"
+        log "WARNING: empty $(basename "$xml") -alert"
         return 1
     fi
 
@@ -620,7 +620,7 @@ xml_to_html() (
 # Clean intermediate files from a given base path
 cleanup_intermediate_files() {
     local base="$1"
-    log "INFO: Cleaning intermediate files: ${base}.*"
+    log "INFO: cleaning $(basename "$base") files"
     rm -f "${base}.xml" "${base}.nmap" "${base}.gnmap" 2>/dev/null || true
 }
 
@@ -629,12 +629,12 @@ finalize_html_report() {
     local html_file="$1"
 
     if [ ! -f "$html_file" ]; then
-        log "ERROR: HTML report was not created: $html_file -abort"
+        log "ERROR: missing $(basename "$html_file") -abort"
         exit 1
     fi
 
     if [ ! -s "$html_file" ]; then
-        log "ERROR: HTML report is empty: $html_file -abort"
+        log "ERROR: empty $(basename "$html_file") -abort"
         exit 1
     fi
 
@@ -643,7 +643,7 @@ finalize_html_report() {
     chmod 0644 "$html_file"
 
     local file_size=$(du -h "$html_file" | cut -f1)
-    log "INFO: Report saved: $html_file (size: $file_size)"
+    log "INFO: saved $(basename "$html_file") ($file_size)"
     echo ""
     echo "----------------------------------------"
     echo "Report: $html_file"
@@ -661,7 +661,7 @@ select_lan_interface() {
         return 1
     fi
     if [ "${#ifaces[@]}" -eq 1 ]; then
-        lan_iface_answer="${ifaces[0]}"
+        lan_ifaceanswer="${ifaces[0]}"
         return 0
     fi
     echo "" >&2
@@ -678,7 +678,7 @@ select_lan_interface() {
         echo "" >&2
         if [[ "$choice" =~ $UH_UINT ]] && [ "${#choice}" -le 5 ] \
             && [ "$choice" -ge 1 ] && [ "$choice" -le "${#ifaces[@]}" ]; then
-            lan_iface_answer="${ifaces[$((choice-1))]}"
+            lan_ifaceanswer="${ifaces[$((choice-1))]}"
             return 0
         fi
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: invalid LAN interface selection -retry" >&2
@@ -694,7 +694,7 @@ select_lan_address() {
         return 1
     fi
     if [ "${#addresses[@]}" -eq 1 ]; then
-        lan_cidr_answer="${addresses[0]}"
+        lan_cidranswer="${addresses[0]}"
         return 0
     fi
     echo "" >&2
@@ -710,7 +710,7 @@ select_lan_address() {
         echo "" >&2
         if [[ "$choice" =~ $UH_UINT ]] && [ "${#choice}" -le 5 ] \
             && [ "$choice" -ge 1 ] && [ "$choice" -le "${#addresses[@]}" ]; then
-            lan_cidr_answer="${addresses[$((choice-1))]}"
+            lan_cidranswer="${addresses[$((choice-1))]}"
             return 0
         fi
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: invalid LAN IPv4 selection -retry" >&2
@@ -722,9 +722,9 @@ UH_UINT='^(0|[1-9][0-9]*)$'
 # Select the scan interface and its actual IPv4 prefix.
 select_interface() {
     select_lan_interface || exit 1
-    selected_iface="$lan_iface_answer"
+    selected_iface="$lan_ifaceanswer"
     select_lan_address "$selected_iface" || exit 1
-    selected_net="$lan_cidr_answer"
+    selected_net="$lan_cidranswer"
 }
 
 log "INFO: nreport start..."
@@ -846,7 +846,7 @@ case "$opt" in
 
         # Verify XML was created
         if [ ! -f "$xml_file" ]; then
-            log "WARNING: XML file not found: $xml_file -fallback"
+            log "WARNING: missing $(basename "$xml_file") -fallback"
 
             # Check if .nmap file exists as fallback
             if [ -f "${base}.nmap" ]; then
@@ -876,7 +876,7 @@ case "$opt" in
 
         # Verify XML is not empty
         if [ ! -s "$xml_file" ]; then
-            log "ERROR: XML file is empty: $xml_file -abort"
+            log "ERROR: empty $(basename "$xml_file") -abort"
             exit 1
         fi
 

@@ -57,7 +57,6 @@ notify_send_self() {
     local current_uid
     current_uid=$(id -u)
     local dbus_address="unix:path=/run/user/${current_uid}/bus"
-    local xdg_runtime_dir="/run/user/${current_uid}"
     local session_type
     session_type=$(loginctl show-session \
         "$(loginctl show-user "$(id -un)" 2>/dev/null | awk -F= '/^Sessions=/{print $2}')" \
@@ -65,12 +64,12 @@ notify_send_self() {
     if [[ "$session_type" == "wayland" ]]; then
         DBUS_SESSION_BUS_ADDRESS="$dbus_address" \
         WAYLAND_DISPLAY=wayland-1 \
-        XDG_RUNTIME_DIR="$xdg_runtime_dir" \
+        XDG_RUNTIME_DIR="/run/user/${current_uid}" \
         notify-send "$@" 2>/dev/null || true
     else
         DISPLAY=:0 \
         DBUS_SESSION_BUS_ADDRESS="$dbus_address" \
-        XDG_RUNTIME_DIR="$xdg_runtime_dir" \
+        XDG_RUNTIME_DIR="/run/user/${current_uid}" \
         notify-send "$@" 2>/dev/null || true
     fi
 }

@@ -66,8 +66,8 @@ done
 # Declare the file and directory paths used below
 nwatch_env="/etc/nwatch/nwatch.env"
 db_file="/var/www/nwatch/data/nwatch.db"
-ports_mode_file="/var/www/nwatch/data/ports_mode.conf"
-scan_status_file="/var/www/nwatch/data/port_scan_status.conf"
+ports_modefile="/var/www/nwatch/data/ports_mode.conf"
+scan_statusfile="/var/www/nwatch/data/port_scan_status.conf"
 pid_file="/run/nwatchports.pid"
 
 # validation - one variable per thing validated; use directly with =~
@@ -129,7 +129,7 @@ sql_escape() { printf '%s' "$1" | sed "s/'/''/g"; }
 load_ports_mode() {
     PORTS_MODE="server"
     PORTS_TARGET_IP=""
-    if [ -f "$ports_mode_file" ]; then
+    if [ -f "$ports_modefile" ]; then
         while IFS= read -r line; do
             if [[ "$line" =~ ^[A-Z_]+=.* ]]; then
                 local key val
@@ -141,23 +141,23 @@ load_ports_mode() {
                     PORTS_TARGET_IP) PORTS_TARGET_IP="$val" ;;
                 esac
             fi
-        done < "$ports_mode_file"
+        done < "$ports_modefile"
     fi
 }
 
 write_ports_mode() {
     local mode="$1" target="$2"
     local dir tmp_file=""
-    dir="$(dirname "$ports_mode_file")"
+    dir="$(dirname "$ports_modefile")"
     if mkdir -p "$dir" \
-        && tmp_file=$(mktemp "${ports_mode_file}.XXXXXX") \
+        && tmp_file=$(mktemp "${ports_modefile}.XXXXXX") \
         && printf 'PORTS_MODE="%s"\nPORTS_TARGET_IP="%s"\n' "$mode" "$target" > "$tmp_file" \
         && { chown www-data:www-data "$tmp_file" 2>/dev/null || true; } \
         && chmod 664 "$tmp_file" \
-        && mv -fT -- "$tmp_file" "$ports_mode_file"; then
+        && mv -fT -- "$tmp_file" "$ports_modefile"; then
         return 0
     fi
-    log "ERROR: cannot save $(basename "$ports_mode_file") -abort"
+    log "ERROR: cannot save $(basename "$ports_modefile") -abort"
     rm -f "$tmp_file"
     return 1
 }
@@ -168,20 +168,20 @@ write_scan_marker() {
     local dir tmp_file=""
 
     if [ "$status" = "failed" ]; then
-        scan_source=$(awk -F'"' '$1 == "LAST_SCAN_SOURCE=" { print $2 }' "$scan_status_file" 2>/dev/null)
-        scan_host=$(awk -F'"' '$1 == "LAST_SCAN_HOST=" { print $2 }' "$scan_status_file" 2>/dev/null)
-        scan_time=$(awk -F'"' '$1 == "LAST_SCAN_TIME=" { print $2 }' "$scan_status_file" 2>/dev/null)
-        scan_found=$(awk -F'"' '$1 == "LAST_SCAN_FOUND=" { print $2 }' "$scan_status_file" 2>/dev/null)
+        scan_source=$(awk -F'"' '$1 == "LAST_SCAN_SOURCE=" { print $2 }' "$scan_statusfile" 2>/dev/null)
+        scan_host=$(awk -F'"' '$1 == "LAST_SCAN_HOST=" { print $2 }' "$scan_statusfile" 2>/dev/null)
+        scan_time=$(awk -F'"' '$1 == "LAST_SCAN_TIME=" { print $2 }' "$scan_statusfile" 2>/dev/null)
+        scan_found=$(awk -F'"' '$1 == "LAST_SCAN_FOUND=" { print $2 }' "$scan_statusfile" 2>/dev/null)
         scan_found="${scan_found:-0}"
     fi
 
-    dir="$(dirname "$scan_status_file")"
+    dir="$(dirname "$scan_statusfile")"
     if mkdir -p "$dir" \
-        && tmp_file=$(mktemp "${scan_status_file}.XXXXXX") \
+        && tmp_file=$(mktemp "${scan_statusfile}.XXXXXX") \
         && cat > "$tmp_file" <<EOF \
         && { chown www-data:www-data "$tmp_file" 2>/dev/null || true; } \
         && chmod 664 "$tmp_file" \
-        && mv -fT -- "$tmp_file" "$scan_status_file"
+        && mv -fT -- "$tmp_file" "$scan_statusfile"
 LAST_SCAN_SOURCE="${scan_source}"
 LAST_SCAN_HOST="${scan_host}"
 LAST_SCAN_TIME="${scan_time}"
@@ -194,17 +194,17 @@ EOF
     then
         return 0
     fi
-    log "WARNING: cannot save $(basename "$scan_status_file") -alert"
+    log "WARNING: cannot save $(basename "$scan_statusfile") -alert"
     rm -f "$tmp_file"
     return 1
 }
 
 scan_attempt_failed() {
     local source="$1" host="$2"
-    [ -f "$scan_status_file" ] || return 1
-    grep -Fxq "LAST_ATTEMPT_SOURCE=\"$source\"" "$scan_status_file" &&
-        grep -Fxq "LAST_ATTEMPT_HOST=\"$host\"" "$scan_status_file" &&
-        grep -Fxq 'LAST_ATTEMPT_STATUS="failed"' "$scan_status_file"
+    [ -f "$scan_statusfile" ] || return 1
+    grep -Fxq "LAST_ATTEMPT_SOURCE=\"$source\"" "$scan_statusfile" &&
+        grep -Fxq "LAST_ATTEMPT_HOST=\"$host\"" "$scan_statusfile" &&
+        grep -Fxq 'LAST_ATTEMPT_STATUS="failed"' "$scan_statusfile"
 }
 
 cmd_mode() {
@@ -368,27 +368,27 @@ poll_target() {
         prev["${p_proto}:${p_port}"]="$p_stat"
     done < <(sqlite3 -separator '|' "$db_file" "SELECT proto, port, status FROM port_scan_state WHERE source='target' AND host='$esc_target';" 2>>"$log_file")
 
-    local nmap_out nmap_err_file
-    nmap_err_file=$(mktemp "/tmp/nwatchports-nmap.XXXXXX") || {
+    local nmap_out nmap_errfile
+    nmap_errfile=$(mktemp "/tmp/nwatchports-nmap.XXXXXX") || {
         if ! scan_attempt_failed "target" "$target"; then
             log "WARNING: no nmap output for '$target' -alert"
         fi
         write_scan_marker "target" "$target" "$now" 0 "failed"
         return
     }
-    if ! nmap_out=$(nmap -Pn -sT -sU -F -T4 --defeat-icmp-ratelimit --min-rtt-timeout 500ms --host-timeout 60s -oG - "$target" 2>"$nmap_err_file") \
+    if ! nmap_out=$(nmap -Pn -sT -sU -F -T4 --defeat-icmp-ratelimit --min-rtt-timeout 500ms --host-timeout 60s -oG - "$target" 2>"$nmap_errfile") \
         || ! printf '%s\n' "$nmap_out" | grep '^Host:.*Ports:' >/dev/null; then
         if ! scan_attempt_failed "target" "$target"; then
             log "WARNING: nmap did not complete for '$target' -alert"
-            [ ! -s "$nmap_err_file" ] || cat "$nmap_err_file" >> "$log_file"
+            [ ! -s "$nmap_errfile" ] || cat "$nmap_errfile" >> "$log_file"
         fi
-        rm -f "$nmap_err_file"
+        rm -f "$nmap_errfile"
         write_scan_marker "target" "$target" "$now" 0 "failed"
         return
     fi
 
-    [ ! -s "$nmap_err_file" ] || cat "$nmap_err_file" >> "$log_file"
-    rm -f "$nmap_err_file"
+    [ ! -s "$nmap_errfile" ] || cat "$nmap_errfile" >> "$log_file"
+    rm -f "$nmap_errfile"
 
     local ports_field
     ports_field=$(printf '%s\n' "$nmap_out" | grep '^Host:' | sed -n 's/.*Ports: //p')
@@ -547,7 +547,7 @@ start() {
     chmod 640 "$log_file"
     chown root:root "$log_file"
 
-    if [ ! -f "$ports_mode_file" ]; then
+    if [ ! -f "$ports_modefile" ]; then
         write_ports_mode "server" "" || exit 1
     fi
 
@@ -634,17 +634,17 @@ if [ "${1:-}" != --stop ]; then
     # Owner and mode of every .env this script reads
     env_specs=("$nwatch_env root:www-data 640")
     for env_spec in "${env_specs[@]}"; do
-        read -r env_path env_owner_want env_perms_want <<< "$env_spec"
+        read -r env_path env_owner env_perms <<< "$env_spec"
         if [ ! -f "$env_path" ]; then
             log "ERROR: $(basename "$env_path") not found -abort"
             exit 1
         fi
-        env_owner=$(stat -c '%U:%G' "$env_path" 2>/dev/null)
-        env_perms=$(stat -c '%a' "$env_path" 2>/dev/null)
-        if [[ "$env_owner" != "$env_owner_want" ]] \
-           || [[ "$env_perms" != "$env_perms_want" ]]; then
-            if chown "$env_owner_want" "$env_path" 2>/dev/null \
-               && chmod "$env_perms_want" "$env_path" 2>/dev/null; then
+        real_owner=$(stat -c '%U:%G' "$env_path" 2>/dev/null)
+        real_perms=$(stat -c '%a' "$env_path" 2>/dev/null)
+        if [[ "$real_owner" != "$env_owner" ]] \
+           || [[ "$real_perms" != "$env_perms" ]]; then
+            if chown "$env_owner" "$env_path" 2>/dev/null \
+               && chmod "$env_perms" "$env_path" 2>/dev/null; then
                 log "INFO: $(basename "$env_path") perms fixed -fixed"
             else
                 log "ERROR: cannot fix $(basename "$env_path") perms -abort"
@@ -652,8 +652,8 @@ if [ "${1:-}" != --stop ]; then
             fi
         fi
     done
-    unset env_specs env_spec env_path env_owner_want env_perms_want
-    unset env_owner env_perms
+    unset env_specs env_spec env_path env_owner env_perms
+    unset real_owner real_perms
 
     # LOAD_CONF
     # Read known key=value pairs from a config file, without sourcing it
@@ -686,7 +686,7 @@ if [ "${1:-}" != --stop ]; then
             esac
             key_errors+=("$env_key invalid $key_unit")
         elif ! uh_fits "${!env_key}"; then
-            key_errors+=("$env_key exceeds the Bash integer range")
+            key_errors+=("$env_key too large")
         fi
     done
     if (( ${#key_errors[@]} > 0 )); then

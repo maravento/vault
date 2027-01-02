@@ -240,7 +240,6 @@ notify_send() {
     local target_uid
     target_uid=$(id -u "$target_user" 2>/dev/null) || return 0
     local dbus_address="unix:path=/run/user/${target_uid}/bus"
-    local xdg_runtime_dir="/run/user/${target_uid}"
     local session_type
     session_type=$(loginctl show-session \
         "$(loginctl show-user "$target_user" 2>/dev/null | awk -F= '/^Sessions=/{print $2}')" \
@@ -249,13 +248,13 @@ notify_send() {
         sudo -u "$target_user" \
             DBUS_SESSION_BUS_ADDRESS="$dbus_address" \
             WAYLAND_DISPLAY=wayland-1 \
-            XDG_RUNTIME_DIR="$xdg_runtime_dir" \
+            XDG_RUNTIME_DIR="/run/user/${target_uid}" \
             notify-send "$@" 2>/dev/null || true
     else
         sudo -u "$target_user" \
             DISPLAY=:0 \
             DBUS_SESSION_BUS_ADDRESS="$dbus_address" \
-            XDG_RUNTIME_DIR="$xdg_runtime_dir" \
+            XDG_RUNTIME_DIR="/run/user/${target_uid}" \
             notify-send "$@" 2>/dev/null || true
     fi
 }
@@ -314,17 +313,17 @@ fi
 
 # option 2 (failover for some ssd sata and hdd: each disk inxi reports no temperature for)
 # USB disks are left out: card readers and USB bridges have no sensor
-inxi_temp_disks=$(printf '%s\n' "$inxi_output" | awk '
+disk_withtemp=$(printf '%s\n' "$inxi_output" | awk '
     { for (i=1; i<=NF; i++) { if ($i ~ /^\/dev\//) dev = substr($i, 6); if ($i == "temp:") print dev } }
 ')
-no_temp_disks=$(lsblk -dno NAME,TYPE,TRAN | awk '$2=="disk" && $3!="usb" {print $1}' | grep -vxF -f <(printf '%s\n' "$inxi_temp_disks"))
-if [ -n "$no_temp_disks" ]; then
+disk_withouttemp=$(lsblk -dno NAME,TYPE,TRAN | awk '$2=="disk" && $3!="usb" {print $1}' | grep -vxF -f <(printf '%s\n' "$disk_withtemp"))
+if [ -n "$disk_withouttemp" ]; then
     if ! command -v hddtemp >/dev/null 2>&1; then
-        for disk in $no_temp_disks; do
+        for disk in $disk_withouttemp; do
             log "WARNING: $disk: no temperature, hddtemp absent -alert"
         done
     else
-        for disk in $no_temp_disks; do
+        for disk in $disk_withouttemp; do
             temperature=$(hddtemp "/dev/$disk" --numeric 2>/dev/null)
             [[ "$temperature" =~ $UH_UINT ]] || continue
             if [ "$temperature" -gt "$degrees" ]; then

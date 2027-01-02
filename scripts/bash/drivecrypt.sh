@@ -170,7 +170,7 @@ if [[ "$(dpkg-query -W -f='${Status}' cryptomator 2>/dev/null)" != *"ok installe
     check_ipv4_interfaces
     check_internet
     add-apt-repository -y "ppa:$the_ppa" >/dev/null 2>&1 || {
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot add $the_ppa repository -abort" >&2
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot add Cryptomator PPA -abort" >&2
         exit 1
     }
     apt-get update -qq || {

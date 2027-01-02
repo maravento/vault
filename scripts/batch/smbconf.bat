@@ -113,7 +113,7 @@ echo Reboot to apply changes
 goto end
 
 :smbfail
-echo ERROR: Could not apply all SMB changes
+echo ERROR: cannot apply all SMB changes -abort
 goto end
 
 :4
@@ -126,7 +126,7 @@ set "smb1_action=Disable"
 :RestartSMBService
 powershell -NoProfile -ExecutionPolicy Bypass -Command "%smb1_action%-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart -ErrorAction Stop" >nul
 if errorlevel 1 (
-    echo ERROR: Could not change SMB1
+    echo ERROR: cannot change SMB1 -abort
     goto end
 )
 REM Pause before restarting the "Server" service

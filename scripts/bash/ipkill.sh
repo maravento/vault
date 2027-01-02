@@ -148,14 +148,14 @@ if ! [[ "$target_ip" =~ $UH_IPV4 ]]; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: invalid IP address -abort" >&2
     exit 1
 fi
-target_ip_validated="$target_ip"
-case "$target_ip_validated" in
+ipkill_targetip="$target_ip"
+case "$ipkill_targetip" in
     0.0.0.0|255.255.255.255|127.*|224.*|225.*|226.*|227.*|228.*|229.*|230.*|231.*|232.*|233.*|234.*|235.*|236.*|237.*|238.*|239.*)
-        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: special/reserved IP: '$target_ip_validated' -alert"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: special/reserved IP: '$ipkill_targetip' -alert"
         ;;
 esac
 
-tcpkill -i "$eth" host "$target_ip_validated" &
+tcpkill -i "$eth" host "$ipkill_targetip" &
 tcpkill_pid=$!
 sleep "${sleep_time}"
 if ! kill "$tcpkill_pid" 2>/dev/null; then
@@ -164,7 +164,7 @@ if ! kill "$tcpkill_pid" 2>/dev/null; then
 fi
 wait "$tcpkill_pid" 2>/dev/null
 
-logger -t ipkill "$(date '+%Y-%m-%d %H:%M:%S') INFO: ipkill done: $target_ip_validated on $eth"
+logger -t ipkill "$(date '+%Y-%m-%d %H:%M:%S') INFO: ipkill done: $ipkill_targetip on $eth"
 
 # ------------------------------------------------------------------------------
 # END

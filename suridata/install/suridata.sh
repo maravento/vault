@@ -194,17 +194,17 @@ apply_blocklist() {
 suridata_env="/etc/suricata/data/suridata.env"
 env_specs=("$suridata_env root:root 640")
 for env_spec in "${env_specs[@]}"; do
-    read -r env_path env_owner_want env_perms_want <<< "$env_spec"
+    read -r env_path env_owner env_perms <<< "$env_spec"
     if [ ! -f "$env_path" ]; then
         log "ERROR: $(basename "$env_path") not found -abort"
         exit 1
     fi
-    env_owner=$(stat -c '%U:%G' "$env_path" 2>/dev/null)
-    env_perms=$(stat -c '%a' "$env_path" 2>/dev/null)
-    if [[ "$env_owner" != "$env_owner_want" ]] \
-       || [[ "$env_perms" != "$env_perms_want" ]]; then
-        if chown "$env_owner_want" "$env_path" 2>/dev/null \
-           && chmod "$env_perms_want" "$env_path" 2>/dev/null; then
+    real_owner=$(stat -c '%U:%G' "$env_path" 2>/dev/null)
+    real_perms=$(stat -c '%a' "$env_path" 2>/dev/null)
+    if [[ "$real_owner" != "$env_owner" ]] \
+       || [[ "$real_perms" != "$env_perms" ]]; then
+        if chown "$env_owner" "$env_path" 2>/dev/null \
+           && chmod "$env_perms" "$env_path" 2>/dev/null; then
             log "INFO: $(basename "$env_path") perms fixed -fixed"
         else
             log "ERROR: cannot fix $(basename "$env_path") perms -abort"
@@ -212,8 +212,8 @@ for env_spec in "${env_specs[@]}"; do
         fi
     fi
 done
-unset env_specs env_spec env_path env_owner_want env_perms_want
-unset env_owner env_perms
+unset env_specs env_spec env_path env_owner env_perms
+unset real_owner real_perms
 
 # LOAD_CONF
 source "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/suridataenv.sh" || {
@@ -374,17 +374,17 @@ fi
 # drop.conf's broad re: categories (ET MALWARE, ET PHISHING, ...) resolve to
 # tens of thousands of SIDs, and that JSON blob blows past the shell's
 # argument-length limit -- jq fails with "argument list too long".
-sid_map_file= new_sid_map_file= sid_grep_file= backfill_raw_file= eve_chunk_file=
-trap 'rm -f -- "${sid_map_file:-}" "${new_sid_map_file:-}" "${sid_grep_file:-}" "${backfill_raw_file:-}" "${eve_chunk_file:-}"' EXIT
-if ! { sid_map_file=$(mktemp) &&
-       new_sid_map_file=$(mktemp) &&
-       sid_grep_file=$(mktemp) &&
-       backfill_raw_file=$(mktemp) &&
-       eve_chunk_file=$(mktemp); }; then
+sid_mapfile= sid_newmapfile= sid_grepfile= eve_backfillfile= eve_chunkfile=
+trap 'rm -f -- "${sid_mapfile:-}" "${sid_newmapfile:-}" "${sid_grepfile:-}" "${eve_backfillfile:-}" "${eve_chunkfile:-}"' EXIT
+if ! { sid_mapfile=$(mktemp) &&
+       sid_newmapfile=$(mktemp) &&
+       sid_grepfile=$(mktemp) &&
+       eve_backfillfile=$(mktemp) &&
+       eve_chunkfile=$(mktemp); }; then
     log "ERROR: cannot create SID temporary file -abort"
     exit 1
 fi
-if ! printf '%s\n' "${drop_sids[@]}" | jq -R 'select(length>0)' | jq -s 'map({(.): true}) | add' > "$sid_map_file"; then
+if ! printf '%s\n' "${drop_sids[@]}" | jq -R 'select(length>0)' | jq -s 'map({(.): true}) | add' > "$sid_mapfile"; then
     log "ERROR: failed to build drop SID map -abort"
     exit 1
 fi
@@ -402,7 +402,7 @@ backfill_ips=""
 backfill_failed=0
 if [ "${#new_sids[@]}" -gt 0 ]; then
     log "INFO: rescanning eve.json for ${#new_sids[@]} new drop SID(s)"
-    if ! printf '%s\n' "${new_sids[@]}" | jq -R 'select(length>0)' | jq -s 'map({(.): true}) | add' > "$new_sid_map_file"; then
+    if ! printf '%s\n' "${new_sids[@]}" | jq -R 'select(length>0)' | jq -s 'map({(.): true}) | add' > "$sid_newmapfile"; then
         log "ERROR: failed to build new SID map -abort"
         exit 1
     fi
@@ -414,8 +414,8 @@ if [ "${#new_sids[@]}" -gt 0 ]; then
     # grep exits 1 when the SID has no history in eve.json, which is normal.
     # Anything above 1, or an incomplete pattern file, leaves the rescan pending.
     grep_status=2
-    if printf '"signature_id":%s\n' "${new_sids[@]}" > "$sid_grep_file"; then
-        grep -aF -f "$sid_grep_file" "$eve_log" > "$backfill_raw_file"
+    if printf '"signature_id":%s\n' "${new_sids[@]}" > "$sid_grepfile"; then
+        grep -aF -f "$sid_grepfile" "$eve_log" > "$eve_backfillfile"
         grep_status=$?
     fi
     # eve.json holds one event per line, so a damaged line is read as text and
@@ -423,7 +423,7 @@ if [ "${#new_sids[@]}" -gt 0 ]; then
     if (( grep_status > 1 )); then
         backfill_failed=1
         log "WARNING: cannot search eve.json for new SIDs -alert"
-    elif ! backfill_ips=$(jq -rR --slurpfile sids "$new_sid_map_file" --argjson networks "$local_ranges" --arg ipv4_re "$UH_IPV4" '
+    elif ! backfill_ips=$(jq -rR --slurpfile sids "$sid_newmapfile" --argjson networks "$local_ranges" --arg ipv4_re "$UH_IPV4" '
         def loc:
             if type != "string" then false
             elif (test($ipv4_re) | not) then false
@@ -444,7 +444,7 @@ if [ "${#new_sids[@]}" -gt 0 ]; then
               elif (.dest_ip|loc) then .src_ip
               else empty end
           end
-    ' "$backfill_raw_file" 2>>"$log_file"); then
+    ' "$eve_backfillfile" 2>>"$log_file"); then
         backfill_failed=1
         log "WARNING: jq failed rescanning eve.json for new SIDs -alert"
     fi
@@ -491,7 +491,7 @@ jq_failed=0
 read_failed=0
 eve_bytes=0
 if (( current_size > last_offset )); then
-    if ! dd if="$eve_log" bs=64K iflag=skip_bytes,count_bytes skip="$last_offset" count="$((current_size - last_offset))" status=none > "$eve_chunk_file" 2>/dev/null; then
+    if ! dd if="$eve_log" bs=64K iflag=skip_bytes,count_bytes skip="$last_offset" count="$((current_size - last_offset))" status=none > "$eve_chunkfile" 2>/dev/null; then
         read_failed=1
     else
         # eve.json holds one event per line, so a line ending on a newline is
@@ -499,13 +499,13 @@ if (( current_size > last_offset )); then
         # writing: it stays pending and the offset stops before it. LC_ALL=C
         # makes awk count bytes, so a multibyte signature cannot shift it.
         eve_tail=0
-        if [ -n "$(tail -c 1 "$eve_chunk_file")" ]; then
-            eve_tail=$(LC_ALL=C awk 'BEGIN { RS = "\n" } END { print length($0) }' "$eve_chunk_file")
+        if [ -n "$(tail -c 1 "$eve_chunkfile")" ]; then
+            eve_tail=$(LC_ALL=C awk 'BEGIN { RS = "\n" } END { print length($0) }' "$eve_chunkfile")
             [[ "$eve_tail" =~ $UH_UINT ]] || eve_tail=0
         fi
-        eve_bytes=$(( $(stat -c%s "$eve_chunk_file") - eve_tail ))
+        eve_bytes=$(( $(stat -c%s "$eve_chunkfile") - eve_tail ))
         if (( eve_bytes > 0 )); then
-            eve_scan=$(head -c "$eve_bytes" "$eve_chunk_file" | jq -rR --slurpfile sids "$sid_map_file" --argjson networks "$local_ranges" --arg ipv4_re "$UH_IPV4" '
+            eve_scan=$(head -c "$eve_bytes" "$eve_chunkfile" | jq -rR --slurpfile sids "$sid_mapfile" --argjson networks "$local_ranges" --arg ipv4_re "$UH_IPV4" '
         def loc:
             if type != "string" then false
             elif (test($ipv4_re) | not) then false

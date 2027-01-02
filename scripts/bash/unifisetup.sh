@@ -200,7 +200,7 @@ select_lan_interface() {
         return 1
     fi
     if [ "${#ifaces[@]}" -eq 1 ]; then
-        lan_iface_answer="${ifaces[0]}"
+        lan_ifaceanswer="${ifaces[0]}"
         return 0
     fi
     echo "" >&2
@@ -217,7 +217,7 @@ select_lan_interface() {
         echo "" >&2
         if [[ "$choice" =~ $UH_UINT ]] && [ "${#choice}" -le 5 ] \
             && [ "$choice" -ge 1 ] && [ "$choice" -le "${#ifaces[@]}" ]; then
-            lan_iface_answer="${ifaces[$((choice-1))]}"
+            lan_ifaceanswer="${ifaces[$((choice-1))]}"
             return 0
         fi
         info "invalid LAN interface selection -retry" >&2
@@ -233,7 +233,7 @@ select_lan_address() {
         return 1
     fi
     if [ "${#addresses[@]}" -eq 1 ]; then
-        lan_cidr_answer="${addresses[0]}"
+        lan_cidranswer="${addresses[0]}"
         return 0
     fi
     echo "" >&2
@@ -249,7 +249,7 @@ select_lan_address() {
         echo "" >&2
         if [[ "$choice" =~ $UH_UINT ]] && [ "${#choice}" -le 5 ] \
             && [ "$choice" -ge 1 ] && [ "$choice" -le "${#addresses[@]}" ]; then
-            lan_cidr_answer="${addresses[$((choice-1))]}"
+            lan_cidranswer="${addresses[$((choice-1))]}"
             return 0
         fi
         info "invalid LAN IPv4 selection -retry" >&2
@@ -258,8 +258,8 @@ select_lan_address() {
 
 get_server_address() {
     select_lan_interface || return 1
-    select_lan_address "$lan_iface_answer" || return 1
-    printf '%s\n' "${lan_cidr_answer%/*}"
+    select_lan_address "$lan_ifaceanswer" || return 1
+    printf '%s\n' "${lan_cidranswer%/*}"
 }
 
 os_check() {
@@ -349,36 +349,36 @@ fetch_downloads_json() {
     fi
 }
 
-# Populates: latest_network_version, latest_network_url
+# Populates: network_latestversion, network_latesturl
 get_latest_network() {
     local row
     row="$(jq -r '.downloads[] | select(.name | test("^UniFi Network Application [0-9.]+ for Debian/Ubuntu$")) | [.version, .file_url] | @tsv' "${downloads_json}" | sort -k1,1V | tail -n1)"
-    latest_network_version="$(echo "$row" | cut -f1)"
-    latest_network_url="$(echo "$row" | cut -f2)"
+    network_latestversion="$(echo "$row" | cut -f1)"
+    network_latesturl="$(echo "$row" | cut -f2)"
 }
 
-# Populates: latest_osserver_version, latest_osserver_url
+# Populates: osserver_latestversion, osserver_latesturl
 get_latest_osserver() {
     local row
     row="$(jq -r --arg arch "${osserver_arch}" '.downloads[] | select(.name | test("^UniFi OS Server [0-9.]+ for Linux \\(" + $arch + "\\)$")) | [.version, .file_url] | @tsv' "${downloads_json}" | sort -k1,1V | tail -n1)"
-    latest_osserver_version="$(echo "$row" | cut -f1)"
-    latest_osserver_url="$(echo "$row" | cut -f2)"
+    osserver_latestversion="$(echo "$row" | cut -f1)"
+    osserver_latesturl="$(echo "$row" | cut -f2)"
 }
 
-# Populates: installed_network_version ("" if not installed)
+# Populates: network_installedversion ("" if not installed)
 get_installed_network() {
-    installed_network_version="$(dpkg-query -W -f='${Version}' unifi 2>/dev/null | cut -d'-' -f1 || true)"
+    network_installedversion="$(dpkg-query -W -f='${Version}' unifi 2>/dev/null | cut -d'-' -f1 || true)"
     # a removed package with only its settings left counts as not installed
     if [ "$(dpkg-query -W -f='${db:Status-Status}' unifi 2>/dev/null)" = config-files ]; then
-        installed_network_version=""
+        network_installedversion=""
     fi
 }
 
-# Populates: installed_osserver_version ("" if not installed)
+# Populates: osserver_installedversion ("" if not installed)
 get_installed_osserver() {
-    installed_osserver_version=""
+    osserver_installedversion=""
     if [ -f /var/lib/uosserver/server.conf ]; then
-        installed_osserver_version="$(grep -m1 -E '^(APP_VERSION|UOS_SERVER_VERSION)=' /var/lib/uosserver/server.conf 2>/dev/null | cut -d'=' -f2 || true)"
+        osserver_installedversion="$(grep -m1 -E '^(APP_VERSION|UOS_SERVER_VERSION)=' /var/lib/uosserver/server.conf 2>/dev/null | cut -d'=' -f2 || true)"
     fi
 }
 
@@ -569,23 +569,23 @@ install_network() {
 
 action_install_network() {
     get_installed_network
-    if [ -n "${installed_network_version}" ]; then
-        info "UniFi Network v${installed_network_version} installed"
+    if [ -n "${network_installedversion}" ]; then
+        info "UniFi Network v${network_installedversion} installed"
         err "use update instead -abort"
         return 1
     fi
     get_installed_osserver
-    if [ -n "${installed_osserver_version}" ]; then
-        info "UniFi OS Server version: ${installed_osserver_version}"
+    if [ -n "${osserver_installedversion}" ]; then
+        info "UniFi OS Server version: ${osserver_installedversion}"
         err "remove UniFi OS Server first -abort"
         return 1
     fi
     get_latest_network
-    if [ -z "${latest_network_version}" ]; then
+    if [ -z "${network_latestversion}" ]; then
         err "latest UniFi Network version unavailable -abort"
         return 1
     fi
-    if install_network "${latest_network_version}" "${latest_network_url}"; then
+    if install_network "${network_latestversion}" "${network_latesturl}"; then
         echo ""
         local server_address
         server_address=$(get_server_address) || return 1
@@ -597,20 +597,20 @@ action_install_network() {
 
 action_update_network() {
     get_installed_network
-    if [ -z "${installed_network_version}" ]; then
+    if [ -z "${network_installedversion}" ]; then
         err "UniFi Network not installed; use install -abort"
         return 1
     fi
     get_latest_network
-    if [ -z "${latest_network_version}" ]; then
+    if [ -z "${network_latestversion}" ]; then
         err "latest UniFi Network version unavailable -abort"
         return 1
     fi
-    if dpkg --compare-versions "${installed_network_version}" ge "${latest_network_version}"; then
-        info "UniFi Network v${installed_network_version} is current"
+    if dpkg --compare-versions "${network_installedversion}" ge "${network_latestversion}"; then
+        info "UniFi Network v${network_installedversion} is current"
         return 0
     fi
-    install_network "${latest_network_version}" "${latest_network_url}"
+    install_network "${network_latestversion}" "${network_latesturl}"
 }
 
 # Backs up the latest UniFi autobackup (.unf), the same format UniFi itself generates
@@ -659,13 +659,13 @@ backup_network_config() {
 
 action_uninstall_network() {
     # version of the package, installed or with only its settings left
-    installed_network_version="$(dpkg-query -W -f='${Version}' unifi 2>/dev/null | cut -d'-' -f1 || true)"
-    if [ -z "${installed_network_version}" ]; then
+    network_installedversion="$(dpkg-query -W -f='${Version}' unifi 2>/dev/null | cut -d'-' -f1 || true)"
+    if [ -z "${network_installedversion}" ]; then
         info "UniFi Network not installed, nothing to remove"
         return 0
     fi
 
-    read -rp "Remove UniFi Network Application ${installed_network_version}? (y/N) " confirm
+    read -rp "Remove UniFi Network Application ${network_installedversion}? (y/N) " confirm
     case "$confirm" in
         [Yy]*) ;;
         *) info "Uninstall cancelled by user"; return 0 ;;
@@ -764,23 +764,23 @@ install_osserver() {
 
 action_install_osserver() {
     get_installed_osserver
-    if [ -n "${installed_osserver_version}" ]; then
-        info "UniFi OS Server v${installed_osserver_version} installed"
+    if [ -n "${osserver_installedversion}" ]; then
+        info "UniFi OS Server v${osserver_installedversion} installed"
         err "use update instead -abort"
         return 1
     fi
     get_installed_network
-    if [ -n "${installed_network_version}" ]; then
-        info "UniFi Network version: ${installed_network_version}"
+    if [ -n "${network_installedversion}" ]; then
+        info "UniFi Network version: ${network_installedversion}"
         err "remove UniFi Network first -abort"
         return 1
     fi
     get_latest_osserver
-    if [ -z "${latest_osserver_version}" ]; then
+    if [ -z "${osserver_latestversion}" ]; then
         err "latest UniFi OS Server version unavailable -abort"
         return 1
     fi
-    if install_osserver "${latest_osserver_version}" "${latest_osserver_url}"; then
+    if install_osserver "${osserver_latestversion}" "${osserver_latesturl}"; then
         echo ""
         local server_address
         server_address=$(get_server_address) || return 1
@@ -792,22 +792,22 @@ action_install_osserver() {
 
 action_update_osserver() {
     get_installed_osserver
-    if [ -z "${installed_osserver_version}" ]; then
+    if [ -z "${osserver_installedversion}" ]; then
         err "OS Server not installed; use install -abort"
         return 1
     fi
     get_latest_osserver
-    if [ -z "${latest_osserver_version}" ]; then
+    if [ -z "${osserver_latestversion}" ]; then
         err "latest UniFi OS Server version unavailable -abort"
         return 1
     fi
-    if dpkg --compare-versions "${installed_osserver_version}" ge "${latest_osserver_version}"; then
-        info "UniFi OS Server v${installed_osserver_version} is current"
+    if dpkg --compare-versions "${osserver_installedversion}" ge "${osserver_latestversion}"; then
+        info "UniFi OS Server v${osserver_installedversion} is current"
         return 0
     fi
-    info "OS Server current: ${installed_osserver_version}"
-    info "OS Server target: ${latest_osserver_version}"
-    install_osserver "${latest_osserver_version}" "${latest_osserver_url}"
+    info "OS Server current: ${osserver_installedversion}"
+    info "OS Server target: ${osserver_latestversion}"
+    install_osserver "${osserver_latestversion}" "${osserver_latesturl}"
 }
 
 # UniFi OS Server has no on-disk backup file to reuse: its UI generates the
@@ -821,7 +821,7 @@ backup_osserver_config() {
         return 0
     fi
     local dest tmp_dir
-    dest="${script_dir}/uosserver-backup-${installed_osserver_version}-$(date +%Y%m%d%H%M%S).tar.gz"
+    dest="${script_dir}/uosserver-backup-${osserver_installedversion}-$(date +%Y%m%d%H%M%S).tar.gz"
     tmp_dir="$(mktemp -d "${dest}.XXXXXX" 2>>"$log_file")" || {
         err "cannot create temporary backup directory -abort"
         return 1
@@ -843,12 +843,12 @@ backup_osserver_config() {
 
 action_uninstall_osserver() {
     get_installed_osserver
-    if [ -z "${installed_osserver_version}" ]; then
+    if [ -z "${osserver_installedversion}" ]; then
         info "OS Server not installed, nothing to remove"
         return 0
     fi
 
-    read -rp "Remove UniFi OS Server ${installed_osserver_version}? (y/N) " confirm
+    read -rp "Remove UniFi OS Server ${osserver_installedversion}? (y/N) " confirm
     case "$confirm" in
         [Yy]*) ;;
         *) info "Uninstall cancelled by user"; return 0 ;;

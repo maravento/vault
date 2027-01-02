@@ -59,7 +59,7 @@ if exist "%usb_letter%:\" (
 
     REM Check for errors during copying
     if errorlevel 8 (
-        echo Error copying folder to USB drive
+        echo ERROR: cannot copy folder to USB drive -abort
     ) else (
         echo Folder successfully copied to "%backup_folder%"
         echo Check the profiles_bk.txt file on %usb_letter%:\

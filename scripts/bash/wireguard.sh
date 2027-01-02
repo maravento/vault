@@ -214,13 +214,13 @@ install_wireguard_server() {
         wg genkey | tee /etc/wireguard/private.key | wg pubkey | tee /etc/wireguard/public.key
 
         # Display keys to copy into configuration file
-        server_private_key=$(cat /etc/wireguard/private.key)
-        server_public_key=$(cat /etc/wireguard/public.key)
+        server_privatekey=$(cat /etc/wireguard/private.key)
+        server_publickey=$(cat /etc/wireguard/public.key)
 
-        echo "Public key: $server_public_key"
+        echo "Public key: $server_publickey"
 
         # Verify that the keys have been read correctly
-        if [ -z "$server_private_key" ] || [ -z "$server_public_key" ]; then
+        if [ -z "$server_privatekey" ] || [ -z "$server_publickey" ]; then
             echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: failed to read keys -abort" >&2
             exit 1
         fi
@@ -256,7 +256,7 @@ install_wireguard_server() {
 Address = 10.0.0.1/24
 #SaveConfig = true
 ListenPort = 51820
-PrivateKey = $server_private_key
+PrivateKey = $server_privatekey
 PostUp = iptables -I FORWARD -i wg0 -j ACCEPT; iptables -I FORWARD -o wg0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT; iptables -t nat -I POSTROUTING -o $public_eth -j MASQUERADE
 PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -D FORWARD -o wg0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT; iptables -t nat -D POSTROUTING -o $public_eth -j MASQUERADE
 
@@ -335,11 +335,11 @@ install_wireguard_client() {
         }
 
         # Generate private and public keys for the client
-        if ! client_private_key=$(wg genkey) || [ -z "$client_private_key" ]; then
+        if ! client_privatekey=$(wg genkey) || [ -z "$client_privatekey" ]; then
                 echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot generate client private key -abort" >&2
                 exit 1
         fi
-        if ! client_public_key=$(echo "$client_private_key" | wg pubkey) || [ -z "$client_public_key" ]; then
+        if ! client_publickey=$(echo "$client_privatekey" | wg pubkey) || [ -z "$client_publickey" ]; then
                 echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot generate client public key -abort" >&2
                 exit 1
         fi
@@ -348,7 +348,7 @@ install_wireguard_client() {
         prev_umask=$(umask)
         umask 077
         echo "[Interface]
-PrivateKey = $client_private_key
+PrivateKey = $client_privatekey
 Address = <Client IP>/32
 # DNS = 8.8.8.8 # Optional
 
@@ -357,9 +357,9 @@ PublicKey = <Server's Public Key>
 Endpoint = <Server's Public IP>:51820 # Real IP
 AllowedIPs = 0.0.0.0/0, ::/0
 PersistentKeepalive = 25 # Optional" > /etc/wireguard/wg0.conf
-        client_conf_rc=$?
+        client_confstatus=$?
         umask "$prev_umask"
-        if [ "$client_conf_rc" -ne 0 ]; then
+        if [ "$client_confstatus" -ne 0 ]; then
                 echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot write wg0.conf -abort" >&2
                 exit 1
         fi
@@ -373,7 +373,7 @@ PersistentKeepalive = 25 # Optional" > /etc/wireguard/wg0.conf
         # Show completion message
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: WireGuard client installation complete"
         echo
-        echo "Client's Public Key: $client_public_key"
+        echo "Client's Public Key: $client_publickey"
         echo
         echo "Please edit following file and replace placeholders:"
         echo "/etc/wireguard/wg0.conf"

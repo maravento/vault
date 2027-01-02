@@ -188,16 +188,16 @@ retry_cmd() {
 
 # Waits for APT to be free and updates the package lists
 prepare_apt() {
-    apt_lock_timeout=120
-    apt_lock_elapsed=0
+    apt_locktimeout=120
+    apt_lockelapsed=0
     while lslocks -rno PATH | grep -E '^/var/(lib/(dpkg/lock(-frontend)?|apt/lists/lock)|cache/apt/archives/lock)$' > /dev/null; do
-        if [ "$apt_lock_elapsed" -ge "$apt_lock_timeout" ]; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: APT/DPKG locks still held after ${apt_lock_timeout}s -abort" >&2
+        if [ "$apt_lockelapsed" -ge "$apt_locktimeout" ]; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: APT/DPKG locks still held after ${apt_locktimeout}s -abort" >&2
             exit 1
         fi
-        echo "   Locks still held, waiting... (${apt_lock_elapsed}s elapsed)"
+        echo "   Locks still held, waiting... (${apt_lockelapsed}s elapsed)"
         sleep 5
-        apt_lock_elapsed=$((apt_lock_elapsed + 5))
+        apt_lockelapsed=$((apt_lockelapsed + 5))
     done
     if ! retry_cmd "update package lists" apt-get -qq update; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: failed to update package lists -abort" >&2

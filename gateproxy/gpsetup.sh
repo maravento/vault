@@ -600,7 +600,7 @@ cron_d_set() (
     (umask 077; : >> "${cron_file}.lock") || return 1
     exec 201>"${cron_file}.lock" || return 1
     flock -x 201 || return 1
-    if [ -e "${cron_file}.update-disabled" ] && [ "${UPDATE_CRON_OWNER:-}" != "$$" ]; then
+    if [ -e "${cron_file}.update-disabled" ] && [ "${update_cronowner:-}" != "$$" ]; then
         return 1
     fi
 
@@ -900,13 +900,13 @@ fi
 if [ -n "$missing" ]; then
     log "INFO: Waiting for apt/dpkg to finish..."
     apt_wait=0
-    apt_wait_limit=60
+    apt_waitlimit=60
     while lslocks -rno PATH | grep -E '^/var/(lib/(dpkg/lock(-frontend)?|apt/lists/lock)|cache/apt/archives/lock)$' > /dev/null; do
-        if [ "$apt_wait" -ge "$apt_wait_limit" ]; then
+        if [ "$apt_wait" -ge "$apt_waitlimit" ]; then
             err "apt/dpkg lock not released -abort"
             exit 1
         fi
-        info "Waiting for apt/dpkg ($apt_wait/$apt_wait_limit)"
+        info "Waiting for apt/dpkg ($apt_wait/$apt_waitlimit)"
         failure_message="cannot wait before the next attempt"
         sleep 5
         apt_wait=$((apt_wait + 1))
@@ -943,11 +943,11 @@ else
 fi
 # Performance Co-Pilot (PCP)
 for pcp_service in pmcd pmproxy pmlogger; do
-    if ! pcp_load_state=$(systemctl show "${pcp_service}.service" --property=LoadState --value 2>>"$log_file"); then
+    if ! pcp_loadstate=$(systemctl show "${pcp_service}.service" --property=LoadState --value 2>>"$log_file"); then
         warn "cannot check $pcp_service.service -alert"
         continue
     fi
-    [ "$pcp_load_state" = not-found ] && continue
+    [ "$pcp_loadstate" = not-found ] && continue
     systemctl disable --now "${pcp_service}.service" >>"$log_file" 2>&1 \
         || warn "cannot disable $pcp_service.service -alert"
 done
@@ -1065,23 +1065,23 @@ while true; do
                     info "Using default IP $server_ip"
                     break
                 fi
-                new_server_ip=$(printf '%s' "$input_ip" | { [[ "$input_ip" =~ $UH_IPV4 ]] && cat || true; })
-                if [ -z "$new_server_ip" ]; then
+                lan_newserverip=$(printf '%s' "$input_ip" | { [[ "$input_ip" =~ $UH_IPV4 ]] && cat || true; })
+                if [ -z "$lan_newserverip" ]; then
                     info "invalid IPv4 address -retry"
                     continue
                 fi
                 # 192.168.137.0/24 is reserved by iptables.sh for the Windows ICS block
                 # rule (see "Block Windows ICS network range"); a server IP in that
                 # range would have its own LAN traffic dropped by that rule.
-                if [[ "$new_server_ip" == 192.168.137.* ]]; then
-                    info "$new_server_ip is in ICS range 192.168.137.0/24 -retry"
+                if [[ "$lan_newserverip" == 192.168.137.* ]]; then
+                    info "$lan_newserverip is in ICS range 192.168.137.0/24 -retry"
                     continue
                 fi
-                server_ip="$new_server_ip"
+                server_ip="$lan_newserverip"
 
                 find "$gp_path/conf" -type f -print0 | while IFS= read -r -d '' file; do
                     failure_message="cannot edit $(basename "$file")"
-                    sed -i "s:192.168.0.10:$new_server_ip:g" "$file" || exit $?
+                    sed -i "s:192.168.0.10:$lan_newserverip:g" "$file" || exit $?
                 done
 
                 info "You have entered IP $server_ip :OK"
@@ -1240,9 +1240,9 @@ is_port() {
         check_port tcp "$port_answer" Squid true || return 1
     done
     squid_port="$proxy_answer"
-    squid_intercept_port="$intercept_answer"
+    squid_interceptport="$intercept_answer"
     info "Squid proxy port: $squid_port"
-    info "Squid intercept port: $squid_intercept_port"
+    info "Squid intercept port: $squid_interceptport"
 }
 
 apply_squid_ports() {
@@ -1250,13 +1250,13 @@ apply_squid_ports() {
         -e 's:3128:__GATEPROXY_SQUID_PROXY_PORT__:g' \
         -e 's:3129:__GATEPROXY_SQUID_INTERCEPT_PORT__:g' \
         -e "s:__GATEPROXY_SQUID_PROXY_PORT__:$squid_port:g" \
-        -e "s:__GATEPROXY_SQUID_INTERCEPT_PORT__:$squid_intercept_port:g" "{}"
+        -e "s:__GATEPROXY_SQUID_INTERCEPT_PORT__:$squid_interceptport:g" "{}"
 }
 
 dns_primary=1.1.1.2
 dns_secondary=1.0.0.2
 squid_port=3128
-squid_intercept_port=3129
+squid_interceptport=3129
 
 echo ""
 while true; do
@@ -1291,7 +1291,7 @@ Squid proxy port 3128, Squid intercept port 3129
 done
 
 check_port tcp "$squid_port" Squid
-check_port tcp "$squid_intercept_port" Squid
+check_port tcp "$squid_interceptport" Squid
 
 # FAIL2BAN ALERTS
 # Keep a valid ntfy topic from an existing gateproxy.env; otherwise ask
@@ -1886,13 +1886,13 @@ rm -f /run/squid.pid &>/dev/null
 failure_message="cannot install packages with apt"
 retry_cmd "install packages" apt install -y squid-openssl squid-langpack squid-common || { report_failure; exit 1; }
 # ACLs SECTION
-acl_mac_path="$acl_root"
-acl_squid_path="/etc/squid/acl"
+acl_macpath="$acl_root"
+acl_squidpath="/etc/squid/acl"
 # Copy the Squid lists from the repo template; /etc/squid was removed above.
 # mac-*.txt is created empty below when missing (pydhcp's own pysetup.sh also
 # seeds it).
 while IFS= read -r -d '' acl_src; do
-    acl_dest="$acl_squid_path/${acl_src##*/}"
+    acl_dest="$acl_squidpath/${acl_src##*/}"
     if [ ! -f "$acl_dest" ]; then
         failure_message="cannot create the ACL destination directory"
         mkdir -p "$(dirname "$acl_dest")"
@@ -1902,9 +1902,9 @@ while IFS= read -r -d '' acl_src; do
 done < <(find "$gp_path/conf/squid/acl" -maxdepth 1 -type f -print0)
 # ACL directories and files
 shopt -s nullglob
-acl_prepare "$acl_root" 700 600 "$acl_mac_path/mac-limited.txt" \
-    "$acl_mac_path/mac-unlimited.txt"
-acl_prepare "$acl_squid_path" 755 644 "$acl_squid_path"/*.txt
+acl_prepare "$acl_root" 700 600 "$acl_macpath/mac-limited.txt" \
+    "$acl_macpath/mac-unlimited.txt"
+acl_prepare "$acl_squidpath" 755 644 "$acl_squidpath"/*.txt
 shopt -u nullglob
 failure_message="cannot update system packages"
 upgrade
@@ -2015,7 +2015,7 @@ rm -f setup-repos.sh
 # Text Editor | Service Monitor | Netplan Manager
 systemctl stop webmin.service 2>/dev/null || true
 /usr/share/webmin/install-module.pl "$gp_path/conf/webmin/text-editor.wbm" || warn "text-editor module install failed -alert"
-find "$acl_mac_path" -maxdepth 1 -type f | tee /etc/webmin/text-editor/files &>/dev/null || true
+find "$acl_macpath" -maxdepth 1 -type f | tee /etc/webmin/text-editor/files &>/dev/null || true
 # List of modules to install
 for module in servicemon nic; do
     log "INFO: Installing $module module..."
@@ -2035,11 +2035,11 @@ retry_cmd "install packages" apt install -y rsync nbtscan libcgi-session-perl li
 if (cd "$gp_path" && retry_cmd "clone project sources" git clone https://github.com/maravento/proxymon); then
     if cd "$gp_path/proxymon"; then
         if [ -f pmsetup.sh ]; then
-            if ! PROXYMON_LAN="$lan_iface" PROXYMON_SERVER_IP="$server_ip" \
-                PROXYMON_BANDATA_DNS="$server_ip" \
-                PROXYMON_CONFIRM_CONFIG_CHANGES=yes \
-                PROXYMON_SQUID_MGR_PORT="${squid_port:-3128}" \
-                PROXYMON_SQUID_INTERCEPT_PORT="$squid_intercept_port" bash pmsetup.sh --install; then
+            if ! proxymon_lan="$lan_iface" proxymon_serverip="$server_ip" \
+                proxymon_bandatadns="$server_ip" \
+                proxymon_configchanges=yes \
+                proxymon_squidmgrport="${squid_port:-3128}" \
+                proxymon_squidinterceptport="$squid_interceptport" bash pmsetup.sh --install; then
                 warn "pmsetup.sh install failed -alert"
             fi
         else
@@ -2069,7 +2069,7 @@ if (cd "$gp_path" && retry_cmd "clone project sources" git clone https://github.
             failure_message="cannot write the pydhcp answer script"
             cat > "$pydhcp_expect" <<EOF
 set timeout -1
-spawn env PYDHCP_LAN_IFACE=$lan_iface PYDHCP_SERVER_IP=$server_ip bash pysetup.sh --install
+spawn env pydhcp_laniface=$lan_iface pydhcp_serverip=$server_ip bash pysetup.sh --install
 expect {
     "Continue with Unbound and PyDHCP configuration?" {
         send "y\r"
@@ -2230,8 +2230,8 @@ failure_message="cannot download the Suridata repository"
 if retry_cmd "download project sources" python3 gitfolder.py https://github.com/maravento/vault/suridata; then
     if [ -f "$suridata_path/surisetup.sh" ]; then
         failure_message="cannot install suridata"
-        if ! (cd "$suridata_path" && SURIDATA_WAN_IFACE="$wan_iface" \
-            SURIDATA_LAN_IFACE="$lan_iface" SURIDATA_SERVER_IP="$server_ip" \
+        if ! (cd "$suridata_path" && suridata_waniface="$wan_iface" \
+            suridata_laniface="$lan_iface" suridata_serverip="$server_ip" \
             bash surisetup.sh --install); then
             warn "surisetup.sh install failed -alert"
         fi
@@ -2304,7 +2304,7 @@ with SHARED folder, Recycle Bin and Audit (y/n)" answer
 
             if [ -d "$smbstack_path" ]; then
                 if cd "$smbstack_path"; then
-                    if ! SMBSTACK_IFACE="$lan_iface" bash smbsetup.sh --install; then
+                    if ! smbstack_iface="$lan_iface" bash smbsetup.sh --install; then
                         warn "smbsetup.sh --install failed -alert"
                     fi
                     dump_module_log "$smbstack_path/smbsetup.log" "smbstack"
@@ -2369,7 +2369,7 @@ Do you want to install UniFi Host Manager (UHM)? (y/n) " answer
                 if [ -d "$uhm_path" ]; then
                     if cd "$uhm_path"; then
                         log "INFO: Launching uhm installer (interactive)..."
-                        if ! UHM_LAN_IFACE="$lan_iface" UHM_SERVER_IP="$server_ip" bash uhmsetup.sh; then
+                        if ! uhm_laniface="$lan_iface" uhm_serverip="$server_ip" bash uhmsetup.sh; then
                             warn "uhmsetup.sh failed -alert"
                         fi
                         dump_module_log "$uhm_path/uhmsetup.log" "uhm"
@@ -2409,56 +2409,56 @@ upgrade
 # ACLs ###
 echo ""
 # Allow IP
-retry_cmd "download allowip.txt" get_acl https://raw.githubusercontent.com/maravento/blackip/master/bipupdate/lst/allowip.txt "$acl_squid_path/allowip.txt" || true
-if [ -f "$acl_squid_path/allowip.txt" ]; then
-    acl_fix_perms "$acl_squid_path/allowip.txt" 644
+retry_cmd "download allowip.txt" get_acl https://raw.githubusercontent.com/maravento/blackip/master/bipupdate/lst/allowip.txt "$acl_squidpath/allowip.txt" || true
+if [ -f "$acl_squidpath/allowip.txt" ]; then
+    acl_fix_perms "$acl_squidpath/allowip.txt" 644
 fi
-if [ ! -s "$acl_squid_path/allowip.txt" ]; then
+if [ ! -s "$acl_squidpath/allowip.txt" ]; then
     warn "allowip.txt is empty -alert"
 fi
 
 # Block TLDs
-retry_cmd "download blocktlds.txt" get_acl https://raw.githubusercontent.com/maravento/blackweb/master/bwupdate/lst/blocktlds.txt "$acl_squid_path/blocktlds.txt" || true
-if [ -f "$acl_squid_path/blocktlds.txt" ]; then
-    acl_fix_perms "$acl_squid_path/blocktlds.txt" 644
+retry_cmd "download blocktlds.txt" get_acl https://raw.githubusercontent.com/maravento/blackweb/master/bwupdate/lst/blocktlds.txt "$acl_squidpath/blocktlds.txt" || true
+if [ -f "$acl_squidpath/blocktlds.txt" ]; then
+    acl_fix_perms "$acl_squidpath/blocktlds.txt" 644
 fi
-if [ ! -s "$acl_squid_path/blocktlds.txt" ]; then
+if [ ! -s "$acl_squidpath/blocktlds.txt" ]; then
     info "blocktlds.txt is empty, ACL disabled in squid.conf"
     failure_message="cannot edit squid.conf"
     sed -i '/^acl blocktlds /s/^/#/; /^http_access deny workdays blocktlds/s/^/#/' "$gp_path/conf/squid/squid.conf"
 fi
 
 # Ransomware Extensions (Squid, optional)
-retry_cmd "download rwext.txt" get_acl https://raw.githubusercontent.com/maravento/blackweb/master/fpack/rw/rwext.txt "$acl_squid_path/rwext.txt" || true
-if [ -f "$acl_squid_path/rwext.txt" ]; then
-    acl_fix_perms "$acl_squid_path/rwext.txt" 644
+retry_cmd "download rwext.txt" get_acl https://raw.githubusercontent.com/maravento/blackweb/master/fpack/rw/rwext.txt "$acl_squidpath/rwext.txt" || true
+if [ -f "$acl_squidpath/rwext.txt" ]; then
+    acl_fix_perms "$acl_squidpath/rwext.txt" 644
 fi
-if [ ! -s "$acl_squid_path/rwext.txt" ]; then
+if [ ! -s "$acl_squidpath/rwext.txt" ]; then
     warn "rwext.txt is empty -alert"
 fi
 
 # Bad User-Agents (Squid, optional)
-retry_cmd "download blockua.txt" get_acl https://raw.githubusercontent.com/maravento/blackweb/master/fpack/ua/blockua.txt "$acl_squid_path/blockua.txt" || true
-if [ -f "$acl_squid_path/blockua.txt" ]; then
-    acl_fix_perms "$acl_squid_path/blockua.txt" 644
+retry_cmd "download blockua.txt" get_acl https://raw.githubusercontent.com/maravento/blackweb/master/fpack/ua/blockua.txt "$acl_squidpath/blockua.txt" || true
+if [ -f "$acl_squidpath/blockua.txt" ]; then
+    acl_fix_perms "$acl_squidpath/blockua.txt" 644
 fi
-if [ ! -s "$acl_squid_path/blockua.txt" ]; then
+if [ ! -s "$acl_squidpath/blockua.txt" ]; then
     warn "blockua.txt is empty -alert"
 fi
 
 # Web3 Domains/TLDs (Squid, optional)
-retry_cmd "download web3domains.txt" get_acl https://raw.githubusercontent.com/maravento/blackweb/master/fpack/web3/web3domains.txt "$acl_squid_path/web3domains.txt" || true
-if [ -f "$acl_squid_path/web3domains.txt" ]; then
-    acl_fix_perms "$acl_squid_path/web3domains.txt" 644
+retry_cmd "download web3domains.txt" get_acl https://raw.githubusercontent.com/maravento/blackweb/master/fpack/web3/web3domains.txt "$acl_squidpath/web3domains.txt" || true
+if [ -f "$acl_squidpath/web3domains.txt" ]; then
+    acl_fix_perms "$acl_squidpath/web3domains.txt" 644
 fi
-if [ ! -s "$acl_squid_path/web3domains.txt" ]; then
+if [ ! -s "$acl_squidpath/web3domains.txt" ]; then
     warn "web3domains.txt is empty -alert"
 fi
-retry_cmd "download web3tld.txt" get_acl https://raw.githubusercontent.com/maravento/blackweb/master/fpack/web3/web3tld.txt "$acl_squid_path/web3tld.txt" || true
-if [ -f "$acl_squid_path/web3tld.txt" ]; then
-    acl_fix_perms "$acl_squid_path/web3tld.txt" 644
+retry_cmd "download web3tld.txt" get_acl https://raw.githubusercontent.com/maravento/blackweb/master/fpack/web3/web3tld.txt "$acl_squidpath/web3tld.txt" || true
+if [ -f "$acl_squidpath/web3tld.txt" ]; then
+    acl_fix_perms "$acl_squidpath/web3tld.txt" 644
 fi
-if [ ! -s "$acl_squid_path/web3tld.txt" ]; then
+if [ ! -s "$acl_squidpath/web3tld.txt" ]; then
     warn "web3tld.txt is empty -alert"
 fi
 
@@ -2467,8 +2467,8 @@ if (cd "$gp_path" && retry_cmd "download blackweb archive" get_acl https://raw.g
     failure_message="cannot extract blackweb.tar.gz"
     (cd "$gp_path" && cat blackweb.tar.gz* | tar xzf -)
     failure_message="cannot copy blackweb.txt"
-    cp "$gp_path/blackweb.txt" "$acl_squid_path/blackweb.txt"
-    acl_fix_perms "$acl_squid_path/blackweb.txt" 644
+    cp "$gp_path/blackweb.txt" "$acl_squidpath/blackweb.txt"
+    acl_fix_perms "$acl_squidpath/blackweb.txt" 644
 else
     warn "blackweb.tar.gz not available -alert"
 fi

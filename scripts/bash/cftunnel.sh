@@ -296,7 +296,7 @@ start_tunnel() {
     echo "Config: ${config_file/#$USER_HOME/\~}"
 
     if [[ ! -f "$config_file" ]]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: config file does not exist: ${config_file/#$USER_HOME/\~} -alert"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: config file missing: $(basename "$config_file") -alert"
         return 1
     fi
 
@@ -396,7 +396,7 @@ stop_all_tunnels() {
     mapfile -t tunnels < <(detect_tunnels | grep -v '^$')
 
     if [[ ${#tunnels[@]} -eq 0 ]]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: no tunnel configuration files found in ${CONFIG_DIR/#$USER_HOME/\~}/ -alert"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: no tunnel config in ${CONFIG_DIR/#$USER_HOME/\~}/ -alert"
         return 1
     fi
 
@@ -496,7 +496,7 @@ create_tunnel() {
 
     local credentials_file="$CONFIG_DIR/${tunnel_id}.json"
 
-    local tunnel_hostname service no_tls_verify service_type svc_ip svc_port domain
+    local tunnel_hostname service tunnel_skipverify service_type svc_ip svc_port domain
     while true; do
         read -r -p "Public hostname (e.g. sub.domain.com): " tunnel_hostname
         if [[ -z "$tunnel_hostname" ]]; then
@@ -538,12 +538,12 @@ create_tunnel() {
             ;;
     esac
 
-    no_tls_verify=""
+    tunnel_skipverify=""
     if [[ "$service" == https://* ]]; then
         local tls_answer
         read -r -p "Origin uses a self-signed certificate? [y/N]: " tls_answer
         if [[ "$tls_answer" =~ ^[Yy]$ ]]; then
-            no_tls_verify="yes"
+            tunnel_skipverify="yes"
         fi
     fi
 
@@ -554,7 +554,7 @@ create_tunnel() {
         echo "ingress:"
         echo "  - hostname: $tunnel_hostname"
         echo "    service: $service"
-        if [[ "$no_tls_verify" == "yes" ]]; then
+        if [[ "$tunnel_skipverify" == "yes" ]]; then
             echo "    originRequest:"
             echo "      noTLSVerify: true"
         fi
@@ -600,7 +600,7 @@ start_multiple_tunnels() {
     local tunnel_count=${#tunnels[@]}
 
     if [[ $tunnel_count -eq 0 ]]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: no tunnel configuration files found in ${CONFIG_DIR/#$USER_HOME/\~}/ -alert"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: no tunnel config in ${CONFIG_DIR/#$USER_HOME/\~}/ -alert"
         echo "Tip: Create configuration files with .yml extension"
         return 1
     fi
@@ -642,7 +642,7 @@ startall_tunnels() {
     mapfile -t tunnels < <(detect_tunnels | grep -v '^$')
 
     if [[ ${#tunnels[@]} -eq 0 ]]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: no tunnel configuration files found in ${CONFIG_DIR/#$USER_HOME/\~}/ -alert"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: no tunnel config in ${CONFIG_DIR/#$USER_HOME/\~}/ -alert"
         return 1
     fi
 
@@ -672,7 +672,7 @@ status_all_tunnels() {
     mapfile -t tunnels < <(detect_tunnels | grep -v '^$')
 
     if [[ ${#tunnels[@]} -eq 0 ]]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: no tunnel configuration files found in ${CONFIG_DIR/#$USER_HOME/\~}/ -alert"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: no tunnel config in ${CONFIG_DIR/#$USER_HOME/\~}/ -alert"
         return 1
     fi
 
@@ -707,7 +707,7 @@ delete_tunnel() {
     mapfile -t tunnels < <(detect_tunnels | grep -v '^$')
 
     if [[ ${#tunnels[@]} -eq 0 ]]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: no tunnel configuration files found in ${CONFIG_DIR/#$USER_HOME/\~}/ -alert"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: no tunnel config in ${CONFIG_DIR/#$USER_HOME/\~}/ -alert"
         return 1
     fi
 
@@ -740,7 +740,7 @@ delete_tunnel() {
 
     local config_file="$CONFIG_DIR/${tunnel_name}.yml"
     if [[ ! -f "$config_file" ]]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: config file does not exist: ${config_file/#$USER_HOME/\~} -alert"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: config file missing: $(basename "$config_file") -alert"
         return 1
     fi
 

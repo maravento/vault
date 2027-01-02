@@ -9,7 +9,7 @@
 # DESCRIPTION: Manages x11vnc as a systemd service: install, uninstall, start,
 # stop, status and restart. Must be run as root.
 # The log holds this script's own actions and is rewritten on each run.
-# The daemon writes its own output to x11vnc_log_file, a different file.
+# The daemon writes its own output to x11vnc_logfile, a different file.
 #
 # USAGE:
 # COMMAND                             ACTION
@@ -164,7 +164,7 @@ vnc_passwd="/root/.vnc/passwd"
 vnc_port="5900"
 service_name="x11vnc"
 service_file="/etc/systemd/system/${service_name}.service"
-x11vnc_log_file="/var/log/x11vnc.log"
+x11vnc_logfile="/var/log/x11vnc.log"
 
 # ------------------------------------------------------------------------------
 # FUNCTIONS
@@ -287,7 +287,7 @@ Requires=lightdm.service
 
 [Service]
 Type=forking
-ExecStart=/usr/bin/x11vnc -display ${display_num} -auth ${xauth_path} -rfbauth ${vnc_passwd} -forever -shared -bg -repeat -noxrecord -noxfixes -o ${x11vnc_log_file}
+ExecStart=/usr/bin/x11vnc -display ${display_num} -auth ${xauth_path} -rfbauth ${vnc_passwd} -forever -shared -bg -repeat -noxrecord -noxfixes -o ${x11vnc_logfile}
 ExecStop=/usr/bin/pkill -x x11vnc
 Restart=on-failure
 RestartSec=5
@@ -330,7 +330,7 @@ do_uninstall() {
 
     verify_removed
 
-    rm -f "$x11vnc_log_file" "$log_file"
+    rm -f "$x11vnc_logfile" "$log_file"
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: x11vncmgr done"
     exit 0
 }

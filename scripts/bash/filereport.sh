@@ -230,15 +230,15 @@ row_ext=$(awk -F'\t' '
       count[ext]++; bytes[ext] += $1 }
     END { for (e in count) printf "%d\t%s\t%d\n", bytes[e], e, count[e] }' "$scan_list" |
     sort -t "$(printf '\t')" -k1,1nr | head -30 |
-    awk -F'\t' -v total="$total_bytes" "$awk_esc"'{share = (total>0 ? $1*100/total : 0); avg = ($3>0 ? $1/$3 : 0); printf "<tr><td>%s</td><td class=\"bar-cell\"><div class=\"bar\"><span style=\"width:%.1f%%\"></span></div></td><td>%d</td><td>%.1f</td><td>%.1f</td><td>%.1f%%</td></tr>\n", esc($2), share, $3, avg/1048576, $1/1048576, share}')
+    LC_ALL=C awk -F'\t' -v total="$total_bytes" "$awk_esc"'{share = (total>0 ? $1*100/total : 0); avg = ($3>0 ? $1/$3 : 0); printf "<tr><td>%s</td><td class=\"bar-cell\"><div class=\"bar\"><span style=\"width:%.1f%%\"></span></div></td><td>%d</td><td>%.1f</td><td>%.1f</td><td>%.1f%%</td></tr>\n", esc($2), share, $3, avg/1048576, $1/1048576, share}')
 
-row_dir=$(awk -F'\t' '{ dir = $2; sub(/\/[^\/]*$/, "", dir); bytes[dir] += $1; count[dir]++ }
+row_dir=$(awk -F'\t' '{ dir = $2; sub(/\/[^\/]*$/, "", dir); if (dir == "") dir = "/"; bytes[dir] += $1; count[dir]++ }
     END { for (d in bytes) printf "%d\t%s\t%d\n", bytes[d], d, count[d] }' "$scan_list" |
     sort -t "$(printf '\t')" -k1,1nr | head -30 |
-    awk -F'\t' "$awk_esc"'{printf "<tr><td>%s</td><td>%d</td><td>%.1f</td></tr>\n", esc($2), $3, $1/1048576}')
+    LC_ALL=C awk -F'\t' "$awk_esc"'{printf "<tr><td>%s</td><td>%d</td><td>%.1f</td></tr>\n", esc($2), $3, $1/1048576}')
 
 row_file=$(sort -t "$(printf '\t')" -k1,1nr "$scan_list" | head -50 |
-    awk -F'\t' "$awk_esc"'{printf "<tr><td>%s</td><td>%.1f</td></tr>\n", esc($2), $1/1048576}')
+    LC_ALL=C awk -F'\t' "$awk_esc"'{printf "<tr><td>%s</td><td>%.1f</td></tr>\n", esc($2), $1/1048576}')
 
 if ! {
     cat <<'HTMLHEAD'
@@ -287,7 +287,7 @@ HTMLHEAD
     echo '</div>'
     echo '<div class="summary"><div class="summary-grid">'
     echo "<div class=\"summary-item\"><strong>Files</strong><span>$total_files</span></div>"
-    echo "<div class=\"summary-item\"><strong>Total size</strong><span>$(awk -v b="$total_bytes" 'BEGIN{printf "%.1f", b/1048576}') MB</span></div>"
+    echo "<div class=\"summary-item\"><strong>Total size</strong><span>$(LC_ALL=C awk -v b="$total_bytes" 'BEGIN{printf "%.1f", b/1048576}') MB</span></div>"
     echo "<div class=\"summary-item\"><strong>Date</strong><span>$(date '+%Y-%m-%d %H:%M')</span></div>"
     echo '</div></div>'
     echo '<div class="content">'
@@ -314,7 +314,7 @@ if ! chown "$local_user:$local_user" "$report_file"; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot set report owner -abort" >&2
     exit 1
 fi
-echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: report saved: $report_file"
+echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: saved ~/Report/$(basename "$report_file")"
 
 # ------------------------------------------------------------------------------
 # END

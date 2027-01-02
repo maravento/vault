@@ -301,17 +301,17 @@ pydhcp_env="/etc/pydhcp/pydhcp.env"
 gateproxy_env="/etc/gateproxy/gateproxy.env"
 env_specs=("$pydhcp_env root:pydhcpd 640" "$gateproxy_env root:root 640")
 for env_spec in "${env_specs[@]}"; do
-    read -r env_path env_owner_want env_perms_want <<< "$env_spec"
+    read -r env_path env_owner env_perms <<< "$env_spec"
     if [ ! -f "$env_path" ]; then
         log "ERROR: $(basename "$env_path") not found -abort"
         exit 1
     fi
-    env_owner=$(stat -c '%U:%G' "$env_path" 2>/dev/null)
-    env_perms=$(stat -c '%a' "$env_path" 2>/dev/null)
-    if [[ "$env_owner" != "$env_owner_want" ]] \
-       || [[ "$env_perms" != "$env_perms_want" ]]; then
-        if chown "$env_owner_want" "$env_path" 2>/dev/null \
-           && chmod "$env_perms_want" "$env_path" 2>/dev/null; then
+    real_owner=$(stat -c '%U:%G' "$env_path" 2>/dev/null)
+    real_perms=$(stat -c '%a' "$env_path" 2>/dev/null)
+    if [[ "$real_owner" != "$env_owner" ]] \
+       || [[ "$real_perms" != "$env_perms" ]]; then
+        if chown "$env_owner" "$env_path" 2>/dev/null \
+           && chmod "$env_perms" "$env_path" 2>/dev/null; then
             log "INFO: $(basename "$env_path") perms fixed -fixed"
         else
             log "ERROR: cannot fix $(basename "$env_path") perms -abort"
@@ -319,8 +319,8 @@ for env_spec in "${env_specs[@]}"; do
         fi
     fi
 done
-unset env_specs env_spec env_path env_owner_want env_perms_want
-unset env_owner env_perms
+unset env_specs env_spec env_path env_owner env_perms
+unset real_owner real_perms
 
 # LOAD_CONF
 # pydhcp.env is read with pydhcp's shared reader
@@ -439,9 +439,9 @@ netmask_int="${BASH_REMATCH[1]}"
 # SERVICE PORTS
 # Change these values if the services listen on other ports
 squid_port=3128
-squid_intercept_port=3129
-proxymon_warn_port=18771
-smbstack_web_port=3092
+squid_interceptport=3129
+proxymon_warnport=18771
+smbstack_webport=3092
 
 # ------------------------------------------------------------------------------
 # ACL
@@ -973,10 +973,10 @@ done
 
 # PROXYMON: WARNING PAGE HTTP FOR BANDATA
 # https://github.com/maravento/proxymon
-iptables -A INPUT -i "$INTERFACESv4" -p tcp --dport "$proxymon_warn_port" -m set --match-set macports src -j ACCEPT
+iptables -A INPUT -i "$INTERFACESv4" -p tcp --dport "$proxymon_warnport" -m set --match-set macports src -j ACCEPT
 # SMBSTACK
 # https://github.com/maravento/smbstack
-iptables -A INPUT -i "$INTERFACESv4" -p tcp --dport "$smbstack_web_port" -m set --match-set macports src -j ACCEPT
+iptables -A INPUT -i "$INTERFACESv4" -p tcp --dport "$smbstack_webport" -m set --match-set macports src -j ACCEPT
 
 # COMMONS PORTS
 # SMB / Microsoft-DS
@@ -1027,8 +1027,8 @@ iptables -A FORWARD -i "$INTERFACESv4" -p udp --dport 123 -m set --match-set mac
 # PAC on WPAD_PORT - DHCP option 252, HTTP 80 -> Squid intercept port
 # Send limited devices through Squid and serve them the PAC file
 iptables -t mangle -A PREROUTING -i "$INTERFACESv4" -m set --match-set maclimited src -p tcp -m multiport --dports $WPAD_PORT,80,$squid_port -j ACCEPT
-iptables -t nat -A PREROUTING -i "$INTERFACESv4" -p tcp --dport 80 -m set --match-set maclimited src -j REDIRECT --to-port "$squid_intercept_port"
-iptables -A INPUT -i "$INTERFACESv4" -p tcp --dport "$squid_intercept_port" -m set --match-set maclimited src -m conntrack --ctstate DNAT -j ACCEPT
+iptables -t nat -A PREROUTING -i "$INTERFACESv4" -p tcp --dport 80 -m set --match-set maclimited src -j REDIRECT --to-port "$squid_interceptport"
+iptables -A INPUT -i "$INTERFACESv4" -p tcp --dport "$squid_interceptport" -m set --match-set maclimited src -m conntrack --ctstate DNAT -j ACCEPT
 iptables -A INPUT -i "$INTERFACESv4" -p tcp -m multiport --dports $WPAD_PORT,$squid_port -m set --match-set maclimited src -j ACCEPT
 
 # Diagnostic only: warn about classified MACs with no static reservation in
@@ -1038,8 +1038,8 @@ for check_file in "$ACL_PATH"/mac-*.txt; do
     while IFS=';' read -r mac_status client_mac mac_rest; do
         [ "$mac_status" = "a" ] || continue
         [[ "$client_mac" =~ $UH_MAC ]] || continue
-        client_mac_lc="${client_mac,,}"
-        if ! grep -qxF "$client_mac_lc" <<< "$mac2ip_macs"; then
+        client_maclower="${client_mac,,}"
+        if ! grep -qxF "$client_maclower" <<< "$mac2ip_macs"; then
             log "WARNING: No fixed IP configured for $client_mac -alert"
         fi
     done < "$check_file"

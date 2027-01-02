@@ -314,7 +314,7 @@ EOF
         fi
     fi
 
-    mount_creds_file=""
+    mount_credsfile=""
     creds_temp=false
     if [[ -z "${SMB_USER:-}" ]]; then
         base_opts="guest,uid=$(id -u),gid=$(id -g),nounix,noserverino,_netdev,nofail"
@@ -322,19 +322,19 @@ EOF
         # Never pass the password as a mount option (visible in ps aux / /proc/<pid>/cmdline).
         # Use the saved credentials file if available, otherwise write a temp one (mode 600).
         if [[ -n "${creds_file:-}" ]] && [[ -f "$creds_file" ]]; then
-            mount_creds_file="$creds_file"
+            mount_credsfile="$creds_file"
         else
             if [[ -z "${SMB_PASS:-}" ]]; then
                 SMB_PASS=$(zenity --entry --hide-text --title="Password" \
                     --text="Credentials file not found for '$SMB_USER'. Enter password (leave blank for guest):" \
                     2>/dev/null) || exit 0
             fi
-            mount_creds_file=$(mktemp)
-            chmod 600 "$mount_creds_file"
-            printf 'username=%s\npassword=%s\n' "$SMB_USER" "$SMB_PASS" > "$mount_creds_file"
+            mount_credsfile=$(mktemp)
+            chmod 600 "$mount_credsfile"
+            printf 'username=%s\npassword=%s\n' "$SMB_USER" "$SMB_PASS" > "$mount_credsfile"
             creds_temp=true
         fi
-        base_opts="credentials=$mount_creds_file,uid=$(id -u),gid=$(id -g),file_mode=0644,dir_mode=0755,sec=ntlmssp,nounix,noserverino,_netdev,nofail"
+        base_opts="credentials=$mount_credsfile,uid=$(id -u),gid=$(id -g),file_mode=0644,dir_mode=0755,sec=ntlmssp,nounix,noserverino,_netdev,nofail"
     fi
 
     smb_versions=("3.1.1" "3.0" "2.0" "1.0")
@@ -360,7 +360,7 @@ EOF
     done
 
     # Remove temp credentials file regardless of mount outcome
-    [[ "$creds_temp" == "true" ]] && [[ -n "$mount_creds_file" ]] && rm -f "$mount_creds_file"
+    [[ "$creds_temp" == "true" ]] && [[ -n "$mount_credsfile" ]] && rm -f "$mount_credsfile"
 
     if [[ $success -eq 1 ]]; then
         info "Mounted successfully:\n//$SMB_HOST/$SMB_SHARE -> $LOCAL_DIR\n\n(Protocol version: SMB ${smb_ver:-unknown})" "Mounted"

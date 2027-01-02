@@ -129,8 +129,8 @@ check_internet() {
 # ------------------------------------------------------------------------------
 
 rd_user="rustdesk"
-rd_data_dir="/var/lib/rustdesk-server"
-rd_log_dir="/var/log/rustdesk-server"
+rd_datadir="/var/lib/rustdesk-server"
+rd_logdir="/var/log/rustdesk-server"
 conf_dir="/etc/rustdesk-server"
 conf_file="$conf_dir/rdserver.conf"
 hbbs_unit="/lib/systemd/system/rustdesk-hbbs.service"
@@ -179,8 +179,8 @@ ensure_service_user() {
     if ! id "$rd_user" &>/dev/null; then
         useradd --system --no-create-home --shell /usr/sbin/nologin "$rd_user"
     fi
-    mkdir -p "$rd_data_dir" "$rd_log_dir"
-    chown -R "$rd_user:$rd_user" "$rd_data_dir" "$rd_log_dir"
+    mkdir -p "$rd_datadir" "$rd_logdir"
+    chown -R "$rd_user:$rd_user" "$rd_datadir" "$rd_logdir"
     sed -i -e "s#^User=.*#User=${rd_user}#" -e "s#^Group=.*#Group=${rd_user}#" "$hbbs_unit" "$hbbr_unit"
     systemctl daemon-reload
 }
@@ -188,11 +188,6 @@ ensure_service_user() {
 # Rewrite ExecStart on hbbs using $relay_host (must be set) and restart the
 # services. Safe to re-run: sed replaces the whole line.
 patch_units() {
-    if [ -z "${relay_host:-}" ]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: relay_host is not set, cannot configure services -skip"
-        return 1
-    fi
-
     sed -i "s#^ExecStart=.*#ExecStart=/usr/bin/hbbs -r ${relay_host}#" "$hbbs_unit"
     ensure_service_user
     systemctl enable rustdesk-hbbs.service rustdesk-hbbr.service >/dev/null 2>&1 || true
@@ -208,10 +203,6 @@ validate_relay_host() {
 }
 
 apply_config() {
-    if [ ! -f "$conf_file" ]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: no configuration, run 'Configure Relay Host' -skip"
-        return 1
-    fi
     relay_host=$(sed -n 's/^relay_host=//p' "$conf_file") || return 1
     validate_relay_host || return 1
     patch_units
@@ -225,7 +216,7 @@ configure_relay_host() {
     read -rp "Server address for clients (IP/domain): " relay_host
     relay_host="${relay_host:-$suggested}"
     if [ -z "$relay_host" ]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: no host provided, configuration canceled -skip"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: no relay host provided -abort" >&2
         return 1
     fi
 
@@ -325,7 +316,7 @@ remove_server() {
     # The package deletes the key when it is purged: ask before removing it
     local purge_option=""
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: this invalidates key for ALL connected clients"
-    read -rp "Also delete server data (key) at $rd_data_dir? (y/n): " user_response || user_response=""
+    read -rp "Also delete server data (key) at $rd_datadir? (y/n): " user_response || user_response=""
     [[ "$user_response" =~ ^[Yy]$ ]] && purge_option="--purge"
 
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Removing RustDesk Server..."
@@ -342,7 +333,7 @@ remove_server() {
     fi
 
     if [ -n "$purge_option" ]; then
-        rm -rf "$rd_data_dir" "$rd_log_dir" "$conf_dir"
+        rm -rf "$rd_datadir" "$rd_logdir" "$conf_dir"
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: server data removed"
     fi
 
@@ -369,9 +360,9 @@ status_server() {
 }
 
 show_public_key() {
-    key_file="$rd_data_dir/id_ed25519.pub"
+    key_file="$rd_datadir/id_ed25519.pub"
     if [ ! -f "$key_file" ]; then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: public key not found at $key_file, start server first -skip"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: public key not found, start the server first -abort" >&2
         return 1
     fi
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: use as Key + ID/Relay Server in RustDesk client:"

@@ -168,8 +168,8 @@ check_internet
 # existing configurations that will be modified: ask first
 existing_configs=()
 [ -f /etc/default/virtualbox ] && existing_configs+=(/etc/default/virtualbox)
-for apache_php_ini in /etc/php/*/apache2/php.ini; do
-    [ -f "$apache_php_ini" ] && existing_configs+=("${apache_php_ini%/*}/conf.d/99-project-php-hardening.ini")
+for apache_phpini in /etc/php/*/apache2/php.ini; do
+    [ -f "$apache_phpini" ] && existing_configs+=("${apache_phpini%/*}/conf.d/99-project-php-hardening.ini")
 done
 if [ "${#existing_configs[@]}" -gt 0 ]; then
     echo "Configuration targets:"
@@ -201,16 +201,16 @@ if [ "${#unavailable[@]}" -gt 0 ]; then
 fi
 if [ "${#missing[@]}" -gt 0 ]; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Waiting for APT/DPKG locks to be released..."
-    apt_lock_timeout=120
-    apt_lock_elapsed=0
+    apt_locktimeout=120
+    apt_lockelapsed=0
     while lslocks -rno PATH | grep -E '^/var/(lib/(dpkg/lock(-frontend)?|apt/lists/lock)|cache/apt/archives/lock)$' > /dev/null; do
-        if [ "$apt_lock_elapsed" -ge "$apt_lock_timeout" ]; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: APT/DPKG locks still held after ${apt_lock_timeout}s -abort" >&2
+        if [ "$apt_lockelapsed" -ge "$apt_locktimeout" ]; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: APT/DPKG locks still held after ${apt_locktimeout}s -abort" >&2
             exit 1
         fi
-        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: waiting for apt lock (${apt_lock_elapsed}s)"
+        echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: waiting for apt lock (${apt_lockelapsed}s)"
         sleep 5
-        apt_lock_elapsed=$((apt_lock_elapsed + 5))
+        apt_lockelapsed=$((apt_lockelapsed + 5))
     done
     retry_cmd "update package lists" apt-get -qq update || { printf '%s ERROR: package list update failed -abort\n' "$(date '+%Y-%m-%d %H:%M:%S')" >&2; exit 1; }
     if ! retry_cmd "install packages" apt-get -y install "${missing[@]}"; then
@@ -333,8 +333,8 @@ fi
     mv phpvirtualbox-master/config.php-example phpvirtualbox-master/config.php
     #mv phpvirtualbox-master/recovery.php-disabled phpvirtualbox-master/recovery.php
     # change user
-    safe_local_user=$(printf '%s' "$local_user" | sed -e 's/[\&:]/\\&/g')
-    sed -i "0,/var \\\$username/{/var \\\$username/s:'vbox':'$safe_local_user':}" phpvirtualbox-master/config.php
+    user_safename=$(printf '%s' "$local_user" | sed -e 's/[\&:]/\\&/g')
+    sed -i "0,/var \\\$username/{/var \\\$username/s:'vbox':'$user_safename':}" phpvirtualbox-master/config.php
     # a reinstall keeps the user's config.php
     if [ -f /var/www/html/phpvirtualbox/config.php ]; then
         cp -p /var/www/html/phpvirtualbox/config.php phpvirtualbox-master/config.php
@@ -361,9 +361,9 @@ echo "VBOXWEB_HOST=localhost" | tee -a /etc/default/virtualbox
 if ! id -nG "$local_user" | grep -qw vboxusers; then
     usermod -aG vboxusers "$local_user"
 fi
-for apache_php_ini in /etc/php/*/apache2/php.ini; do
-    [ -f "$apache_php_ini" ] || continue
-    install_php_hardening "$apache_php_ini" || {
+for apache_phpini in /etc/php/*/apache2/php.ini; do
+    [ -f "$apache_phpini" ] || continue
+    install_php_hardening "$apache_phpini" || {
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot write 99-project-php-hardening.ini -abort" >&2
         exit 1
     }

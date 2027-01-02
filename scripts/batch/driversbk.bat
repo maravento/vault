@@ -85,7 +85,7 @@ echo.
 dism /online /export-driver /destination:"%DEFAULT%"
 echo.
 if %errorlevel% neq 0 (
-    echo ERROR: Backup failed.
+    echo WARNING: backup failed -alert
 ) else (
     echo Done.
 )
@@ -104,7 +104,7 @@ echo.
 set "found="
 for /f "delims=" %%F in ('dir /s /b /a-d "%DEFAULT%\*.inf" 2^>nul') do set "found=1"
 if not defined found (
-    echo ERROR: No drivers found in %DEFAULT%
+    echo WARNING: no drivers found in %DEFAULT% -alert
     echo.
     pause
     goto :menu

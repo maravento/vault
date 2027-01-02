@@ -106,7 +106,6 @@ notify_send() {
     local target_uid
     target_uid=$(id -u "$target_user" 2>/dev/null) || return 0
     local dbus_address="unix:path=/run/user/${target_uid}/bus"
-    local xdg_runtime_dir="/run/user/${target_uid}"
     local session_type
     session_type=$(loginctl show-session \
         "$(loginctl show-user "$target_user" 2>/dev/null | awk -F= '/^Sessions=/{print $2}')" \
@@ -115,13 +114,13 @@ notify_send() {
         sudo -u "$target_user" \
             DBUS_SESSION_BUS_ADDRESS="$dbus_address" \
             WAYLAND_DISPLAY=wayland-1 \
-            XDG_RUNTIME_DIR="$xdg_runtime_dir" \
+            XDG_RUNTIME_DIR="/run/user/${target_uid}" \
             notify-send "$@" 2>/dev/null || true
     else
         sudo -u "$target_user" \
             DISPLAY=:0 \
             DBUS_SESSION_BUS_ADDRESS="$dbus_address" \
-            XDG_RUNTIME_DIR="$xdg_runtime_dir" \
+            XDG_RUNTIME_DIR="/run/user/${target_uid}" \
             notify-send "$@" 2>/dev/null || true
     fi
 }
@@ -250,7 +249,7 @@ normalize_to_mbit() {
     local value="$1"
     local unit="$2"
     if [[ "$unit" == "Gbit/s" ]]; then
-        echo "$value" | awk '{printf "%.2f", $1 * 1000}'
+        echo "$value" | LC_ALL=C awk '{printf "%.2f", $1 * 1000}'
     else
         echo "$value"
     fi
@@ -262,7 +261,7 @@ ulvalue_mbit=$(normalize_to_mbit "$ulvalue" "$ulmb")
 # Logs + syslog on failure, returns 1 if below minimum
 check_metric() {
     local label="$1" value="$2" unit="$3" min="$4" mbit="$5"
-    if (($(echo "$mbit $min" | awk '{print ($1 < $2)}'))); then
+    if (($(echo "$mbit $min" | LC_ALL=C awk '{print ($1 < $2)}'))); then
         log "WARNING: $label slow: $value $unit < $min Mbit/s -alert"
         logger -t bwmon "WARNING: $label slow: $value $unit < $min Mbit/s -alert"
         return 1

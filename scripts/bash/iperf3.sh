@@ -108,7 +108,7 @@ select_lan_interface() {
         return 1
     fi
     if [ "${#ifaces[@]}" -eq 1 ]; then
-        lan_iface_answer="${ifaces[0]}"
+        lan_ifaceanswer="${ifaces[0]}"
         return 0
     fi
     echo "" >&2
@@ -125,7 +125,7 @@ select_lan_interface() {
         echo "" >&2
         if [[ "$choice" =~ $UH_UINT ]] && [ "${#choice}" -le 5 ] \
             && [ "$choice" -ge 1 ] && [ "$choice" -le "${#ifaces[@]}" ]; then
-            lan_iface_answer="${ifaces[$((choice-1))]}"
+            lan_ifaceanswer="${ifaces[$((choice-1))]}"
             return 0
         fi
         info "invalid LAN interface selection -retry" >&2
@@ -255,7 +255,7 @@ main() {
     hdr "iperf3 LAN Performance Test"
 
     select_lan_interface || exit 1
-    selected_iface="$lan_iface_answer"
+    selected_iface="$lan_ifaceanswer"
     ok "Interface selected: $selected_iface"
 
     echo ""

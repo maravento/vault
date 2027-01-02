@@ -54,7 +54,7 @@ if errorlevel 1 (
     timeout /t 2 >nul
     sc query spooler | find "STOPPED" >nul 2>&1
     if errorlevel 1 (
-        echo ERROR: Could not stop the print spooler service.
+        echo ERROR: cannot stop print spooler -abort
         echo Aborting to avoid deleting files in use.
         pause
         exit /b 1
@@ -83,12 +83,12 @@ echo Starting the print spooler service...
 net start spooler >nul 2>&1
 sc query spooler | find "RUNNING" >nul 2>&1
 if errorlevel 1 (
-    echo ERROR: Could not start the print spooler service.
+    echo ERROR: cannot start print spooler -abort
     pause
     exit /b 1
 )
 if not "%CONFIG_RC%"=="0" (
-    echo ERROR: Could not set the print spooler to start automatically.
+    echo ERROR: cannot set print spooler to automatic -abort
     pause
     exit /b 1
 )

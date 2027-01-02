@@ -273,7 +273,7 @@ INSERT INTO device_events (mac, ip, event_type, event_time) VALUES ('$esc_mac', 
     # mark devices not seen this cycle on ANY configured interface -- a device
     # whose interface failed this cycle is skipped, because an empty scan is
     # not evidence of absence
-    local mac new_miss esc_mac ip_addr esc_ip_addr device_iface
+    local mac new_miss esc_mac ip_addr esc_ipaddr device_iface
     for mac in "${!dev_status[@]}"; do
         device_iface="${dev_iface[$mac]:-}"
         [ -n "$device_iface" ] || continue
@@ -286,9 +286,9 @@ INSERT INTO device_events (mac, ip, event_type, event_time) VALUES ('$esc_mac', 
 "
         if [ "$new_miss" -ge "${LAN_OFFLINE_GRACE:-3}" ]; then
             ip_addr="${dev_ip[$mac]:-}"
-            esc_ip_addr=$(sql_escape "$ip_addr")
+            esc_ipaddr=$(sql_escape "$ip_addr")
             sql+="UPDATE devices SET status='offline' WHERE mac='$esc_mac' AND status='online';
-INSERT INTO device_events (mac, ip, event_type, event_time) VALUES ('$esc_mac', '$esc_ip_addr', 'offline', '$now');
+INSERT INTO device_events (mac, ip, event_type, event_time) VALUES ('$esc_mac', '$esc_ipaddr', 'offline', '$now');
 "
             log "INFO: device offline $ip_addr ($mac)"
         fi
@@ -413,17 +413,17 @@ if [ "${1:-}" != --stop ]; then
     # Owner and mode of every .env this script reads
     env_specs=("$nwatch_env root:www-data 640")
     for env_spec in "${env_specs[@]}"; do
-        read -r env_path env_owner_want env_perms_want <<< "$env_spec"
+        read -r env_path env_owner env_perms <<< "$env_spec"
         if [ ! -f "$env_path" ]; then
             log "ERROR: $(basename "$env_path") not found -abort"
             exit 1
         fi
-        env_owner=$(stat -c '%U:%G' "$env_path" 2>/dev/null)
-        env_perms=$(stat -c '%a' "$env_path" 2>/dev/null)
-        if [[ "$env_owner" != "$env_owner_want" ]] \
-           || [[ "$env_perms" != "$env_perms_want" ]]; then
-            if chown "$env_owner_want" "$env_path" 2>/dev/null \
-               && chmod "$env_perms_want" "$env_path" 2>/dev/null; then
+        real_owner=$(stat -c '%U:%G' "$env_path" 2>/dev/null)
+        real_perms=$(stat -c '%a' "$env_path" 2>/dev/null)
+        if [[ "$real_owner" != "$env_owner" ]] \
+           || [[ "$real_perms" != "$env_perms" ]]; then
+            if chown "$env_owner" "$env_path" 2>/dev/null \
+               && chmod "$env_perms" "$env_path" 2>/dev/null; then
                 log "INFO: $(basename "$env_path") perms fixed -fixed"
             else
                 log "ERROR: cannot fix $(basename "$env_path") perms -abort"
@@ -431,8 +431,8 @@ if [ "${1:-}" != --stop ]; then
             fi
         fi
     done
-    unset env_specs env_spec env_path env_owner_want env_perms_want
-    unset env_owner env_perms
+    unset env_specs env_spec env_path env_owner env_perms
+    unset real_owner real_perms
 
     # LOAD_CONF
     # Read known key=value pairs from a config file, without sourcing it
@@ -465,7 +465,7 @@ if [ "${1:-}" != --stop ]; then
             esac
             key_errors+=("$env_key invalid $key_unit")
         elif ! uh_fits "${!env_key}"; then
-            key_errors+=("$env_key exceeds the Bash integer range")
+            key_errors+=("$env_key too large")
         fi
     done
     if (( ${#key_errors[@]} > 0 )); then

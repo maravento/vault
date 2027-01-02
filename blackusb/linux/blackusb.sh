@@ -181,13 +181,13 @@ program="${0##*/}"
 program_abs="$scr/$program"
 
 # Run this when uknown usb device is added
-trigger_cmd_add="/bin/bash $program_abs --trigger"
+trigger_addcmd="/bin/bash $program_abs --trigger"
 
 # Run this when specified usb device is removed
-trigger_cmd_remove="/bin/bash $program_abs --trigger"
+trigger_removecmd="/bin/bash $program_abs --trigger"
 
 # Run this when a whitelisted usb device is added (logging only, no block)
-trigger_cmd_allow="/bin/bash $program_abs allow_trigger"
+trigger_allowcmd="/bin/bash $program_abs allow_trigger"
 
 # ------------------------------------------------------------------------------
 # FUNCTIONS
@@ -230,7 +230,7 @@ usage: ${0##*/} [action]
 EOF
 }
 
-rule_end="SUBSYSTEM==\"usb\", ENV{ACTION}==\"add\", ENV{DEVTYPE}==\"usb_device\", RUN+=\""$trigger_cmd_add"\", ATTR{authorized}=\"0\", OPTIONS+=\"last_rule\"
+rule_end="SUBSYSTEM==\"usb\", ENV{ACTION}==\"add\", ENV{DEVTYPE}==\"usb_device\", RUN+=\""$trigger_addcmd"\", ATTR{authorized}=\"0\", OPTIONS+=\"last_rule\"
 LABEL=\"end\""
 
 read_values() {
@@ -271,7 +271,7 @@ choose_remove() {
 
     string_eject="SUBSYSTEM==\"usb\", ENV{ID_VENDOR_ID}==\"${vendors[$number]}\", ENV{ID_MODEL_ID}==\"${products[$number]}\""
     [[ -z ${serials[$number]} ]] || string_eject="${string_eject}, ENV{ID_SERIAL_SHORT}==\"${serials[$number]}\""
-    string_eject="${string_eject}, ACTION==\"remove\", RUN+=\""$trigger_cmd_remove"\", OPTIONS+=\"last_rule\""
+    string_eject="${string_eject}, ACTION==\"remove\", RUN+=\""$trigger_removecmd"\", OPTIONS+=\"last_rule\""
 
     [[ -f "${rule_file}.off" ]] && rule_file="${rule_file}.off"
 
@@ -310,7 +310,7 @@ gen_whitelist() {
     for ((device_index = 0; device_index < "${#vendors[@]}"; device_index++)); do
         string="SUBSYSTEM==\"usb\", ATTR{idVendor}==\"${vendors[$device_index]}\", ATTR{idProduct}==\"${products[$device_index]}\""
         [[ -z ${serials[$device_index]} ]] || string="${string}, ATTR{serial}==\"${serials[$device_index]}\""
-        string="${string}, ENV{ACTION}==\"add\", RUN+=\""$trigger_cmd_allow"\", GOTO=\"end\""
+        string="${string}, ENV{ACTION}==\"add\", RUN+=\""$trigger_allowcmd"\", GOTO=\"end\""
 
         if [[ !("$rulevar" =~ .*"$string".*) ]]; then
             if [[ -z ${products_name[$device_index]} ]]; then

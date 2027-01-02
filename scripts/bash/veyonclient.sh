@@ -261,10 +261,10 @@ while true; do
     break
 done
 
-local_port_default=11101
+veyon_localport=11101
 while true; do
-    read -r -p "Local Veyon port (default $local_port_default): " port || exit 1
-    port="${port:-$local_port_default}"
+    read -r -p "Local Veyon port (default $veyon_localport): " port || exit 1
+    port="${port:-$veyon_localport}"
     if ! is_valid_port "$port"; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: invalid port: '$port' -retry"
         continue

@@ -181,11 +181,11 @@ UH_UINT='^(0|[1-9][0-9]*)$'
 data_dir="$script_dir/data"
 install_dir="$script_dir/install"
 conf_dir="/etc/suricata"
-conf_data_dir="$conf_dir/data"
-suridata_env="$conf_data_dir/suridata.env"
-conf_acl_dir="$conf_dir/acl"
-out_file="$conf_acl_dir/blocksuri.txt"
-allow_file="$conf_acl_dir/allowsuri.txt"
+conf_datadir="$conf_dir/data"
+suridata_env="$conf_datadir/suridata.env"
+conf_acldir="$conf_dir/acl"
+out_file="$conf_acldir/blocksuri.txt"
+allow_file="$conf_acldir/allowsuri.txt"
 state_dir="/var/lib/suricata"
 log_dir="/var/log/suricata"
 project_log="/var/log/suridata.log"
@@ -199,7 +199,7 @@ evebox_dir="/etc/evebox"
 evebox_keyring="/etc/apt/keyrings/evebox.asc"
 evebox_list="/etc/apt/sources.list.d/evebox.list"
 evebox_service="/etc/systemd/system/evebox.service"
-evebox_key_url="https://evebox.org/files/GPG-KEY-evebox"
+evebox_keyurl="https://evebox.org/files/GPG-KEY-evebox"
 evebox_repo="https://evebox.org/files/debian stable main"
 
 # the files this project owns, copied as a block
@@ -214,7 +214,7 @@ project_packages=(suricata suricata-update jq ipset iptables ulogd2 python3 curl
 wan_iface=""
 lan_iface=""
 serv_subnet=""
-lan_netmask_answer=""
+lan_netmaskanswer=""
 
 # ------------------------------------------------------------------------------
 # FUNCTIONS
@@ -232,15 +232,15 @@ update_error() {
 }
 
 update_reset() {
-    update_cron_file="$1"
+    update_cronfile="$1"
     update_files=()
     update_jobs=()
     update_services=()
-    update_stopped_services=()
+    update_stoppedservices=()
     update_copying=0
-    update_cron_paused=0
-    update_cron_existed=0
-    update_cron_already_paused=0
+    update_cronpaused=0
+    update_cronexisted=0
+    update_pausedbefore=0
 }
 
 update_file() {
@@ -359,25 +359,25 @@ update_backup() {
 }
 
 update_begin() {
-    export UPDATE_CRON_OWNER="$$"
+    export update_cronowner="$$"
     trap 'update_cleanup "$?"' EXIT
-    local disabled="${update_cron_file}.update-disabled"
-    [ ! -L "${update_cron_file}.lock" ] || update_error "invalid cron lock: $update_cron_file"
-    (umask 077; : >> "${update_cron_file}.lock") || update_error "cannot open cron lock: $update_cron_file"
-    exec 203>"${update_cron_file}.lock" || update_error "cannot open cron lock: $update_cron_file"
-    flock -n 203 || update_error "cron file is being changed: $(basename "$update_cron_file")"
+    local disabled="${update_cronfile}.update-disabled"
+    [ ! -L "${update_cronfile}.lock" ] || update_error "invalid cron lock: $update_cronfile"
+    (umask 077; : >> "${update_cronfile}.lock") || update_error "cannot open cron lock: $update_cronfile"
+    exec 203>"${update_cronfile}.lock" || update_error "cannot open cron lock: $update_cronfile"
+    flock -n 203 || update_error "cron file is being changed: $(basename "$update_cronfile")"
     if [ -e "$disabled" ] || [ -L "$disabled" ]; then
         [ -f "$disabled" ] && [ ! -L "$disabled" ] || update_error "invalid paused cron: $(basename "$disabled")"
-        [ ! -e "$update_cron_file" ] || update_error "both active and paused cron exist: $(basename "$update_cron_file")"
-        update_cron_already_paused=1
-        update_cron_paused=1
-    elif [ -e "$update_cron_file" ]; then
-        mv -T -- "$update_cron_file" "$disabled" || update_error "cannot pause cron: $update_cron_file"
-        update_cron_existed=1
-        update_cron_paused=1
+        [ ! -e "$update_cronfile" ] || update_error "both active and paused cron exist: $(basename "$update_cronfile")"
+        update_pausedbefore=1
+        update_cronpaused=1
+    elif [ -e "$update_cronfile" ]; then
+        mv -T -- "$update_cronfile" "$disabled" || update_error "cannot pause cron: $update_cronfile"
+        update_cronexisted=1
+        update_cronpaused=1
     else
-        (umask 077; set -C; : > "$disabled") || update_error "cannot pause cron: $update_cron_file"
-        update_cron_paused=1
+        (umask 077; set -C; : > "$disabled") || update_error "cannot pause cron: $update_cronfile"
+        update_cronpaused=1
     fi
     exec 203>&-
 }
@@ -422,7 +422,7 @@ update_stop_service() {
             update_error "[2/2] unexpected service state"
             ;;
     esac
-    update_stopped_services+=("$unit")
+    update_stoppedservices+=("$unit")
     systemctl stop "$unit" || update_error "cannot stop service: $unit"
     state=$(systemctl show -p ActiveState --value "$unit") || update_error "cannot inspect stopped: $unit"
     [[ "$state" = inactive || "$state" = failed ]] || {
@@ -436,7 +436,7 @@ update_wait_jobs() {
     for script in "${update_jobs[@]}"; do
         update_wait "$script"
     done
-    for unit in "${update_stopped_services[@]}"; do
+    for unit in "${update_stoppedservices[@]}"; do
         state=$(systemctl show -p ActiveState --value "$unit") || update_error "cannot inspect stopped: $unit"
         [[ "$state" = inactive || "$state" = failed ]] || update_error "service restarted in update: $unit"
     done
@@ -492,9 +492,9 @@ update_resume() {
 
 update_finish() {
     update_resume
-    rm -f -- "${update_cron_file}.update-disabled" || update_error "cannot finish cron update: $(basename "$update_cron_file")"
+    rm -f -- "${update_cronfile}.update-disabled" || update_error "cannot finish cron update: $(basename "$update_cronfile")"
     trap - EXIT
-    unset UPDATE_CRON_OWNER
+    unset update_cronowner
 }
 
 update_cleanup() {
@@ -504,16 +504,16 @@ update_cleanup() {
         for unit in "${update_services[@]}"; do
             systemctl start "$unit" || warn "cannot resume $unit -alert"
         done
-        if (( update_cron_paused && ! update_cron_already_paused )); then
-            if (( update_cron_existed )); then
-                mv -T -- "${update_cron_file}.update-disabled" "$update_cron_file" \
+        if (( update_cronpaused && ! update_pausedbefore )); then
+            if (( update_cronexisted )); then
+                mv -T -- "${update_cronfile}.update-disabled" "$update_cronfile" \
                     || warn "cannot restore paused cron -alert"
             else
-                rm -f -- "${update_cron_file}.update-disabled" || warn "cannot clear paused cron -alert"
+                rm -f -- "${update_cronfile}.update-disabled" || warn "cannot clear paused cron -alert"
             fi
         fi
     else
-        if rm -f -- "$update_cron_file"; then
+        if rm -f -- "$update_cronfile"; then
             warn "update failed; cron remains disabled -alert"
         else
             warn "cannot keep project cron paused -alert"
@@ -608,7 +608,7 @@ cron_d_write() (
     (umask 077; : >> "${cron_file}.lock") || return 1
     exec 201>"${cron_file}.lock" || return 1
     flock -x 201 || return 1
-    if [ -e "${cron_file}.update-disabled" ] && [ "${UPDATE_CRON_OWNER:-}" != "$$" ]; then
+    if [ -e "${cron_file}.update-disabled" ] && [ "${update_cronowner:-}" != "$$" ]; then
         return 1
     fi
     [ ! -L "$cron_file" ] || return 1
@@ -766,7 +766,7 @@ choose_lan_interface() {
     if [ -n "$preset_iface" ]; then
         for iface_name in "${lan_candidates[@]}"; do
             if [ "$preset_iface" = "$iface_name" ]; then
-                lan_iface_answer="$preset_iface"
+                lan_ifaceanswer="$preset_iface"
                 return 0
             fi
         done
@@ -789,7 +789,7 @@ choose_lan_interface() {
         echo ""
         if [[ "$iface_choice" =~ $UH_UINT ]] && [ "${#iface_choice}" -le 5 ] \
            && [ "$iface_choice" -ge 1 ] && [ "$iface_choice" -le "${#lan_candidates[@]}" ]; then
-            lan_iface_answer="${lan_candidates[$((iface_choice - 1))]}"
+            lan_ifaceanswer="${lan_candidates[$((iface_choice - 1))]}"
             return 0
         fi
         log "INFO: invalid LAN interface selection -retry"
@@ -813,7 +813,7 @@ read_lan_ipv4() {
     if [ -n "$preset_ip" ]; then
         for candidate_cidr in "${lan_addresses[@]}"; do
             if [ "${candidate_cidr%/*}" = "$preset_ip" ]; then
-                lan_cidr_answer="$candidate_cidr"
+                lan_cidranswer="$candidate_cidr"
                 return 0
             fi
         done
@@ -821,7 +821,7 @@ read_lan_ipv4() {
         exit 1
     fi
     if (( ${#lan_addresses[@]} == 1 )); then
-        lan_cidr_answer="${lan_addresses[0]}"
+        lan_cidranswer="${lan_addresses[0]}"
         return 0
     fi
     echo ""
@@ -837,7 +837,7 @@ read_lan_ipv4() {
         echo ""
         if [[ "$ipv4_choice" =~ $UH_UINT ]] && [ "${#ipv4_choice}" -le 5 ] \
            && [ "$ipv4_choice" -ge 1 ] && [ "$ipv4_choice" -le "${#lan_addresses[@]}" ]; then
-            lan_cidr_answer="${lan_addresses[$((ipv4_choice - 1))]}"
+            lan_cidranswer="${lan_addresses[$((ipv4_choice - 1))]}"
             return 0
         fi
         log "INFO: invalid LAN IPv4 selection -retry"
@@ -857,16 +857,16 @@ check_wan_ipv4() {
 }
 
 # ANSWERS
-# Unattended mode -- a caller (e.g. gpsetup.sh) sets SURIDATA_WAN_IFACE and
-# SURIDATA_LAN_IFACE. SURIDATA_SERVER_IP selects an existing LAN address.
-# SURIDATA_SERV_SUBNET is checked against the network
+# Unattended mode -- a caller (e.g. gpsetup.sh) sets suridata_waniface and
+# suridata_laniface. suridata_serverip selects an existing LAN address.
+# suridata_servsubnet is checked against the network
 # derived from the LAN interface.
 ask_settings() {
     local failure_message="cannot collect the installer answers"
     local -a ifaces=()
 
-    wan_iface="${SURIDATA_WAN_IFACE:-}"
-    lan_iface="${SURIDATA_LAN_IFACE:-}"
+    wan_iface="${suridata_waniface:-}"
+    lan_iface="${suridata_laniface:-}"
     mapfile -t ifaces < <(list_ipv4_ifaces)
     (( ${#ifaces[@]} > 0 )) || abort "no active interface with IPv4 -abort"
     if [ -n "$wan_iface" ]; then
@@ -888,7 +888,7 @@ ask_settings() {
                 || abort "cannot read WAN interface selection -abort"
         fi
         choose_lan_interface "$lan_iface" "$wan_iface"
-        lan_iface="$lan_iface_answer"
+        lan_iface="$lan_ifaceanswer"
     fi
 
     if [ -n "$wan_iface" ] && [ "$wan_iface" = "$lan_iface" ]; then
@@ -896,7 +896,7 @@ ask_settings() {
     fi
     [ -n "$wan_iface" ] && info "WAN interface: $wan_iface"
     info "LAN interface: $lan_iface"
-    read_lan_ipv4 "$lan_iface" "${SURIDATA_SERVER_IP:-}"
+    read_lan_ipv4 "$lan_iface" "${suridata_serverip:-}"
     [ -n "$wan_iface" ] && check_wan_ipv4 "$wan_iface"
     return 0
 }
@@ -907,17 +907,17 @@ calculate_lan_network() {
     # 192.168.1.10/24 gives subnet 192.168.1.0 and netmask 255.255.255.0
     local lan_prefix lan_mask lan_address
     local -a lan_octets
-    [[ "$lan_cidr_answer" =~ $UH_CIDR ]] || abort "cannot calculate LAN network -abort"
-    lan_prefix="${lan_cidr_answer#*/}"
-    IFS=. read -r -a lan_octets <<< "${lan_cidr_answer%/*}"
+    [[ "$lan_cidranswer" =~ $UH_CIDR ]] || abort "cannot calculate LAN network -abort"
+    lan_prefix="${lan_cidranswer#*/}"
+    IFS=. read -r -a lan_octets <<< "${lan_cidranswer%/*}"
     lan_mask=$(( (0xFFFFFFFF << (32 - lan_prefix)) & 0xFFFFFFFF ))
     lan_address=$(( ((lan_octets[0] << 24) | (lan_octets[1] << 16)
         | (lan_octets[2] << 8) | lan_octets[3]) & lan_mask ))
     serv_subnet="$((lan_address >> 24 & 255)).$((lan_address >> 16 & 255))"
     serv_subnet+=".$((lan_address >> 8 & 255)).$((lan_address & 255))"
-    lan_netmask_answer="$((lan_mask >> 24 & 255)).$((lan_mask >> 16 & 255))"
-    lan_netmask_answer+=".$((lan_mask >> 8 & 255)).$((lan_mask & 255))"
-    if [ -n "${SURIDATA_SERV_SUBNET:-}" ] && [ "$SURIDATA_SERV_SUBNET" != "$serv_subnet" ]; then
+    lan_netmaskanswer="$((lan_mask >> 24 & 255)).$((lan_mask >> 16 & 255))"
+    lan_netmaskanswer+=".$((lan_mask >> 8 & 255)).$((lan_mask & 255))"
+    if [ -n "${suridata_servsubnet:-}" ] && [ "$suridata_servsubnet" != "$serv_subnet" ]; then
         abort "requested subnet differs from configured LAN -abort"
     fi
     info "LAN subnet: $serv_subnet"
@@ -945,7 +945,7 @@ $network_block"
 # SERV_SUBNET and SERV_MASK: local IPv4 network and netmask
 $network_block
 SERV_SUBNET=$serv_subnet
-SERV_MASK=$lan_netmask_answer
+SERV_MASK=$lan_netmaskanswer
 
 # Backup
 # BACKUP_DIR: where suribk.sh writes its archives
@@ -974,8 +974,8 @@ check_install_sources() {
 install_files() {
     local failure_message="cannot create $conf_dir"
     mkdir -p "$conf_dir" "$state_dir" "$log_dir" "$ulog_dir"
-    acl_prepare "$conf_data_dir" 700 600
-    acl_prepare "$conf_acl_dir" 700 600
+    acl_prepare "$conf_datadir" 700 600
+    acl_prepare "$conf_acldir" 700 600
 
     local file target_dir
     for file in "${project_scripts[@]}"; do
@@ -999,8 +999,8 @@ install_files() {
     done
 
     for file in "${project_data[@]}"; do
-        target_dir="$conf_data_dir"
-        [[ "$file" != *.txt ]] || target_dir="$conf_acl_dir"
+        target_dir="$conf_datadir"
+        [[ "$file" != *.txt ]] || target_dir="$conf_acldir"
         if [ -L "$target_dir/$file" ] || { [ -e "$target_dir/$file" ] && [ ! -f "$target_dir/$file" ]; }; then
             abort "$file is not a regular file -abort"
         fi
@@ -1062,8 +1062,8 @@ configure_suricata() {
     # the end of the installation, so the first rule set is fetched here
     if [ ! -f "$state_dir/rules/suricata.rules" ]; then
         failure_message="cannot download the initial rule set"
-        suricata-update --disable-conf="$conf_data_dir/disable.conf" \
-                        --drop-conf="$conf_data_dir/drop.conf" \
+        suricata-update --disable-conf="$conf_datadir/disable.conf" \
+                        --drop-conf="$conf_datadir/drop.conf" \
                         --quiet >> "$log_file" 2>&1 \
             || abort "cannot download the initial rule set -abort"
         info "initial rule set downloaded"
@@ -1107,8 +1107,8 @@ install_evebox() {
     if ! dpkg-query -W -f='${Status}' evebox 2>/dev/null | grep -q 'ok installed'; then
         failure_message="cannot create the APT keyrings directory"
         mkdir -p "$(dirname "$evebox_keyring")"
-        failure_message="cannot download $(basename "$evebox_key_url")"
-        if ! retry_cmd "download signing key" curl -fsSL --connect-timeout 15 --max-time 60 "$evebox_key_url" -o "$evebox_keyring"; then
+        failure_message="cannot download $(basename "$evebox_keyurl")"
+        if ! retry_cmd "download signing key" curl -fsSL --connect-timeout 15 --max-time 60 "$evebox_keyurl" -o "$evebox_keyring"; then
             abort "cannot download the evebox key -abort"
         fi
         info "evebox key saved"
@@ -1232,22 +1232,22 @@ do_update() {
     for file in "${project_scripts[@]}"; do
         update_file "$install_dir/$file" "$conf_dir/$file" 750 root:root
     done
-    update_target "$conf_acl_dir" d700 root:root
+    update_target "$conf_acldir" d700 root:root
     for file in "${project_data[@]}"; do
-        local target_dir="$conf_data_dir"
-        [[ "$file" != *.txt ]] || target_dir="$conf_acl_dir"
+        local target_dir="$conf_datadir"
+        [[ "$file" != *.txt ]] || target_dir="$conf_acldir"
         if [ ! -e "$target_dir/$file" ]; then
             update_file "$data_dir/$file" "$target_dir/$file" 600 root:root
         fi
         update_target "$target_dir/$file" 600
     done
-    update_target "$conf_data_dir" d700 root:root
+    update_target "$conf_datadir" d700 root:root
     update_file "$install_dir/evebox.yaml" "$evebox_dir/evebox.yaml" 644 root:root
     update_file "$install_dir/evebox.service" "$evebox_service" 644 root:root
     update_target "$rotate_file"
     update_target "$project_log" 640
-    update_target "$update_cron_file"
-    update_target "${update_cron_file}.lock" 600
+    update_target "$update_cronfile"
+    update_target "${update_cronfile}.lock" 600
     update_preflight
     update_backup "$install_dir/suribk.sh"
     update_begin
@@ -1255,8 +1255,8 @@ do_update() {
     update_stop_service evebox.service
     update_wait_jobs
     update_apply
-    acl_prepare "$conf_data_dir" 700 600 "$conf_data_dir/drop.conf" "$conf_data_dir/disable.conf"
-    acl_prepare "$conf_acl_dir" 700 600 "$out_file" "$allow_file"
+    acl_prepare "$conf_datadir" 700 600 "$conf_datadir/drop.conf" "$conf_datadir/disable.conf"
+    acl_prepare "$conf_acldir" 700 600 "$out_file" "$allow_file"
     touch "$project_log" && chown root:root "$project_log" && chmod 640 "$project_log" \
         || update_error "cannot prepare log: $project_log"
     install_logrotate || update_error "cannot configure suridata log rotation"
@@ -1277,8 +1277,8 @@ do_uninstall() {
     local confirm
     echo "This will permanently remove:"
     echo "- suridata scripts in $conf_dir"
-    echo "- $conf_data_dir: settings, drop.conf and disable.conf"
-    echo "- $conf_acl_dir: blocksuri.txt, allowsuri.txt and dns.txt"
+    echo "- $conf_datadir: settings, drop.conf and disable.conf"
+    echo "- $conf_acldir: blocksuri.txt, allowsuri.txt and dns.txt"
     echo "- suridata firewall rules, cron entries and project log"
     echo "A backup is taken with suribk.sh before anything is removed"
     echo "/etc/bak is NOT touched"
@@ -1356,8 +1356,8 @@ do_uninstall() {
     rm -f "$state_dir/suridata.offset" "$state_dir/suridata.sids"
 
     failure_message="cannot remove the protected data"
-    rm -f "$conf_data_dir/drop.conf" "$conf_data_dir/disable.conf" "$out_file" "$allow_file" "$conf_acl_dir/dns.txt" "$suridata_env"
-    rmdir "$conf_data_dir" "$conf_acl_dir" 2>/dev/null || true
+    rm -f "$conf_datadir/drop.conf" "$conf_datadir/disable.conf" "$out_file" "$allow_file" "$conf_acldir/dns.txt" "$suridata_env"
+    rmdir "$conf_datadir" "$conf_acldir" 2>/dev/null || true
     info "protected data removed"
 
     # Suricata and EveBox are asked for apart: another tool may still use them
@@ -1418,8 +1418,8 @@ do_status() {
     done
 
     for file in "${project_data[@]}"; do
-        local target_dir="$conf_data_dir"
-        [[ "$file" != *.txt ]] || target_dir="$conf_acl_dir"
+        local target_dir="$conf_datadir"
+        [[ "$file" != *.txt ]] || target_dir="$conf_acldir"
         if [ -f "$target_dir/$file" ]; then
             echo "installed:  $target_dir/$file"
         else

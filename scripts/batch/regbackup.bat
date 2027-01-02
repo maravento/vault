@@ -61,7 +61,7 @@ if not exist "%DEST%" (
 
 call :secure_folder
 if errorlevel 1 (
-    echo ERROR: Could not secure "%DEST%". Nothing was exported.
+    echo ERROR: cannot secure %DEST%, nothing exported -abort
     pause
     exit /b 1
 )

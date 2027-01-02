@@ -135,10 +135,10 @@ check_dep() {
 
 # Function to create a Desktop Entry and set it to start at system startup
 generate_desktop_entry() {
-  desktop_entry_path="$real_home/.config/autostart/msyncs.desktop"
+  msyncs_desktopfile="$real_home/.config/autostart/msyncs.desktop"
   local tmp
   if mkdir -p "$real_home/.config/autostart" &&
-     tmp=$(mktemp "$desktop_entry_path.XXXXXX") &&
+     tmp=$(mktemp "$msyncs_desktopfile.XXXXXX") &&
      printf '%s\n' \
        "[Desktop Entry]" \
        "Type=Application" \
@@ -147,7 +147,7 @@ generate_desktop_entry() {
        "Comment=Open all your MEGAsync instances" \
        "Icon=/usr/share/icons/hicolor/256x256/apps/mega.png" \
        "Hidden=false" > "$tmp" &&
-     chmod 755 "$tmp" && mv -fT -- "$tmp" "$desktop_entry_path"; then
+     chmod 755 "$tmp" && mv -fT -- "$tmp" "$msyncs_desktopfile"; then
     return 0
   fi
   if [ -n "${tmp:-}" ]; then rm -f -- "$tmp"; fi

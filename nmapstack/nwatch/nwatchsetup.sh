@@ -175,7 +175,7 @@ nwatch_data="$nwatch_www/data"
 nwatch_etc="/etc/nwatch"
 nwatch_env="$nwatch_etc/nwatch.env"
 db_file="$nwatch_data/nwatch.db"
-ports_mode_file="$nwatch_data/ports_mode.conf"
+ports_modefile="$nwatch_data/ports_mode.conf"
 vhost_port="9777"
 
 # REPOSITORY STRUCTURE CHECK
@@ -204,7 +204,7 @@ apt_deps=(systemd apache2 apache2-bin apache2-data apache2-doc apache2-utils lib
 # INTERFACE / NETWORK SELECTION
 # Virtual/loopback interfaces are never useful arp-scan targets and are
 # hidden from the scan selector. The management selector hides only loopback.
-virtual_iface_pattern='^(lo|docker.*|br-.*|veth.*|virbr.*|tun.*|tap.*|wg.*)$'
+iface_virtualpattern='^(lo|docker.*|br-.*|veth.*|virbr.*|tun.*|tap.*|wg.*)$'
 
 # validation - one variable per thing validated; use directly with =~
 UH_CIDR='^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])/(3[0-2]|[12][0-9]|[0-9])$'
@@ -291,16 +291,16 @@ update_error() {
 }
 
 update_reset() {
-    update_cron_file="$1"
+    update_cronfile="$1"
     update_files=()
     update_jobs=()
     update_services=()
-    update_stopped_services=()
+    update_stoppedservices=()
     update_daemons=()
     update_copying=0
-    update_cron_paused=0
-    update_cron_existed=0
-    update_cron_already_paused=0
+    update_cronpaused=0
+    update_cronexisted=0
+    update_pausedbefore=0
 }
 
 update_file() {
@@ -419,25 +419,25 @@ update_backup() {
 }
 
 update_begin() {
-    export UPDATE_CRON_OWNER="$$"
+    export update_cronowner="$$"
     trap 'update_cleanup "$?"' EXIT
-    local disabled="${update_cron_file}.update-disabled"
-    [ ! -L "${update_cron_file}.lock" ] || update_error "invalid cron lock: $update_cron_file"
-    (umask 077; : >> "${update_cron_file}.lock") || update_error "cannot open cron lock: $update_cron_file"
-    exec 203>"${update_cron_file}.lock" || update_error "cannot open cron lock: $update_cron_file"
-    flock -n 203 || update_error "cron file is being changed: $(basename "$update_cron_file")"
+    local disabled="${update_cronfile}.update-disabled"
+    [ ! -L "${update_cronfile}.lock" ] || update_error "invalid cron lock: $update_cronfile"
+    (umask 077; : >> "${update_cronfile}.lock") || update_error "cannot open cron lock: $update_cronfile"
+    exec 203>"${update_cronfile}.lock" || update_error "cannot open cron lock: $update_cronfile"
+    flock -n 203 || update_error "cron file is being changed: $(basename "$update_cronfile")"
     if [ -e "$disabled" ] || [ -L "$disabled" ]; then
         [ -f "$disabled" ] && [ ! -L "$disabled" ] || update_error "invalid paused cron: $(basename "$disabled")"
-        [ ! -e "$update_cron_file" ] || update_error "both active and paused cron exist: $(basename "$update_cron_file")"
-        update_cron_already_paused=1
-        update_cron_paused=1
-    elif [ -e "$update_cron_file" ]; then
-        mv -T -- "$update_cron_file" "$disabled" || update_error "cannot pause cron: $update_cron_file"
-        update_cron_existed=1
-        update_cron_paused=1
+        [ ! -e "$update_cronfile" ] || update_error "both active and paused cron exist: $(basename "$update_cronfile")"
+        update_pausedbefore=1
+        update_cronpaused=1
+    elif [ -e "$update_cronfile" ]; then
+        mv -T -- "$update_cronfile" "$disabled" || update_error "cannot pause cron: $update_cronfile"
+        update_cronexisted=1
+        update_cronpaused=1
     else
-        (umask 077; set -C; : > "$disabled") || update_error "cannot pause cron: $update_cron_file"
-        update_cron_paused=1
+        (umask 077; set -C; : > "$disabled") || update_error "cannot pause cron: $update_cronfile"
+        update_cronpaused=1
     fi
     exec 203>&-
 }
@@ -495,7 +495,7 @@ update_stop_service() {
             update_error "[2/2] unexpected service state"
             ;;
     esac
-    update_stopped_services+=("$unit")
+    update_stoppedservices+=("$unit")
     systemctl stop "$unit" || update_error "cannot stop service: $unit"
     state=$(systemctl show -p ActiveState --value "$unit") || update_error "cannot inspect stopped: $unit"
     [[ "$state" = inactive || "$state" = failed ]] || {
@@ -509,7 +509,7 @@ update_wait_jobs() {
     for script in "${update_jobs[@]}"; do
         update_wait "$script"
     done
-    for unit in "${update_stopped_services[@]}"; do
+    for unit in "${update_stoppedservices[@]}"; do
         state=$(systemctl show -p ActiveState --value "$unit") || update_error "cannot inspect stopped: $unit"
         [[ "$state" = inactive || "$state" = failed ]] || update_error "service restarted in update: $unit"
     done
@@ -569,9 +569,9 @@ update_resume() {
 
 update_finish() {
     update_resume
-    rm -f -- "${update_cron_file}.update-disabled" || update_error "cannot finish cron update: $(basename "$update_cron_file")"
+    rm -f -- "${update_cronfile}.update-disabled" || update_error "cannot finish cron update: $(basename "$update_cronfile")"
     trap - EXIT
-    unset UPDATE_CRON_OWNER
+    unset update_cronowner
 }
 
 update_cleanup() {
@@ -584,16 +584,16 @@ update_cleanup() {
         for script in "${update_daemons[@]}"; do
             bash "$script" --start || warn "cannot resume $(basename "$script") -alert"
         done
-        if (( update_cron_paused && ! update_cron_already_paused )); then
-            if (( update_cron_existed )); then
-                mv -T -- "${update_cron_file}.update-disabled" "$update_cron_file" \
+        if (( update_cronpaused && ! update_pausedbefore )); then
+            if (( update_cronexisted )); then
+                mv -T -- "${update_cronfile}.update-disabled" "$update_cronfile" \
                     || warn "cannot restore paused cron -alert"
             else
-                rm -f -- "${update_cron_file}.update-disabled" || warn "cannot clear paused cron -alert"
+                rm -f -- "${update_cronfile}.update-disabled" || warn "cannot clear paused cron -alert"
             fi
         fi
     else
-        if rm -f -- "$update_cron_file"; then
+        if rm -f -- "$update_cronfile"; then
             warn "update failed; cron remains disabled -alert"
         else
             warn "cannot keep project cron paused -alert"
@@ -700,7 +700,7 @@ choose_lan_interface() {
     if [ -n "$preset_iface" ]; then
         for iface_name in "${lan_candidates[@]}"; do
             if [ "$preset_iface" = "$iface_name" ]; then
-                lan_iface_answer="$preset_iface"
+                lan_ifaceanswer="$preset_iface"
                 return 0
             fi
         done
@@ -712,7 +712,7 @@ choose_lan_interface() {
         exit 1
     }
     if (( ${#lan_candidates[@]} == 1 )); then
-        lan_iface_answer="${lan_candidates[0]}"
+        lan_ifaceanswer="${lan_candidates[0]}"
         return 0
     fi
     echo ""
@@ -731,7 +731,7 @@ choose_lan_interface() {
         echo ""
         if [[ "$iface_choice" =~ $UH_UINT ]] && [ "${#iface_choice}" -le 5 ] \
            && [ "$iface_choice" -ge 1 ] && [ "$iface_choice" -le "${#lan_candidates[@]}" ]; then
-            lan_iface_answer="${lan_candidates[$((iface_choice - 1))]}"
+            lan_ifaceanswer="${lan_candidates[$((iface_choice - 1))]}"
             return 0
         fi
         log "INFO: invalid LAN interface selection -retry"
@@ -755,7 +755,7 @@ read_lan_ipv4() {
     if [ -n "$preset_ip" ]; then
         for candidate_cidr in "${lan_addresses[@]}"; do
             if [ "${candidate_cidr%/*}" = "$preset_ip" ]; then
-                lan_cidr_answer="$candidate_cidr"
+                lan_cidranswer="$candidate_cidr"
                 return 0
             fi
         done
@@ -763,7 +763,7 @@ read_lan_ipv4() {
         exit 1
     fi
     if (( ${#lan_addresses[@]} == 1 )); then
-        lan_cidr_answer="${lan_addresses[0]}"
+        lan_cidranswer="${lan_addresses[0]}"
         return 0
     fi
     echo ""
@@ -779,7 +779,7 @@ read_lan_ipv4() {
         echo ""
         if [[ "$ipv4_choice" =~ $UH_UINT ]] && [ "${#ipv4_choice}" -le 5 ] \
            && [ "$ipv4_choice" -ge 1 ] && [ "$ipv4_choice" -le "${#lan_addresses[@]}" ]; then
-            lan_cidr_answer="${lan_addresses[$((ipv4_choice - 1))]}"
+            lan_cidranswer="${lan_addresses[$((ipv4_choice - 1))]}"
             return 0
         fi
         log "INFO: invalid LAN IPv4 selection -retry"
@@ -791,7 +791,7 @@ list_candidate_interfaces() {
     candidate_addrs=()
     local iface addr
     while IFS= read -r iface; do
-        [[ "$iface" =~ $virtual_iface_pattern ]] && continue
+        [[ "$iface" =~ $iface_virtualpattern ]] && continue
         addr=$(ip -4 -o addr show dev "$iface" scope global | awk '{print $4}' | paste -sd' ')
         candidate_names+=("$iface")
         candidate_addrs+=("$addr")
@@ -872,12 +872,12 @@ compute_network_cidr() {
 # interfaces so the panel is never accidentally exposed over a WAN NIC.
 select_management_interface() {
     choose_lan_interface
-    mgmt_answer="$lan_iface_answer"
+    mgmt_answer="$lan_ifaceanswer"
     read_lan_ipv4 "$mgmt_answer"
-    net_cidr_value=$(compute_network_cidr "$lan_cidr_answer")
-    detected_ip="${lan_cidr_answer%/*}"
+    lan_networkcidr=$(compute_network_cidr "$lan_cidranswer")
+    detected_ip="${lan_cidranswer%/*}"
     echo "Management interface : $mgmt_answer"
-    echo "Network : $net_cidr_value"
+    echo "Network : $lan_networkcidr"
     echo "Server IP : $detected_ip"
 }
 
@@ -988,7 +988,7 @@ cron_d_write() (
     (umask 077; : >> "${cron_file}.lock") || return 1
     exec 201>"${cron_file}.lock" || return 1
     flock -x 201 || return 1
-    if [ -e "${cron_file}.update-disabled" ] && [ "${UPDATE_CRON_OWNER:-}" != "$$" ]; then
+    if [ -e "${cron_file}.update-disabled" ] && [ "${update_cronowner:-}" != "$$" ]; then
         return 1
     fi
     [ ! -L "$cron_file" ] || return 1
@@ -1081,15 +1081,15 @@ EOF
 }
 
 confirm_install_replacements() {
-    local existing_config answer apache_php_ini
+    local existing_config answer apache_phpini
     local -a existing_configs=() php_configs=()
     for existing_config in /etc/apache2/ports.conf /etc/logrotate.d/apache2 \
         /etc/logrotate.d/nwatch /etc/cron.d/nwatch; do
         [ ! -f "$existing_config" ] || existing_configs+=("$existing_config")
     done
-    for apache_php_ini in /etc/php/*/apache2/php.ini; do
-        [ -f "$apache_php_ini" ] || continue
-        php_configs+=("${apache_php_ini%/*}/conf.d/99-project-php-hardening.ini")
+    for apache_phpini in /etc/php/*/apache2/php.ini; do
+        [ -f "$apache_phpini" ] || continue
+        php_configs+=("${apache_phpini%/*}/conf.d/99-project-php-hardening.ini")
     done
     (( ${#existing_configs[@]} + ${#php_configs[@]} > 0 )) || return 0
     printf '%s\n' "Configuration targets:"
@@ -1110,7 +1110,7 @@ do_install() {
     check_requirements install
     confirm_install_replacements
 
-    local dep_pkg apache_php_ini
+    local dep_pkg apache_phpini
     local -a script_packages=() apache_packages=()
     for dep_pkg in "${apt_deps[@]}"; do
         case "$dep_pkg" in
@@ -1203,15 +1203,15 @@ do_install() {
     # ports_mode.conf: mutable, web-writable state (active watch mode +
     # target IP) -- stays in the data dir, www-data:www-data, same as any
     # other web-writable file in this project (never under /etc).
-    cat > "$ports_mode_file" <<'PMODE'
+    cat > "$ports_modefile" <<'PMODE'
 PORTS_MODE="server"
 PORTS_TARGET_IP=""
 PMODE
-    if ! chown www-data:www-data "$ports_mode_file"; then
+    if ! chown www-data:www-data "$ports_modefile"; then
         log "ERROR: cannot set ports_mode.conf owner and group -abort"
         exit 1
     fi
-    if ! chmod 664 "$ports_mode_file"; then
+    if ! chmod 664 "$ports_modefile"; then
         log "ERROR: cannot set ports_mode.conf permissions -abort"
         exit 1
     fi
@@ -1232,7 +1232,7 @@ PMODE
 # Network
 LAN_IFACES=$ifaces_answer
 MGMT_IFACE=$mgmt_answer
-NET_CIDR=$net_cidr_value
+NET_CIDR=$lan_networkcidr
 SERVER_IP=$detected_ip
 
 # LAN monitor
@@ -1270,9 +1270,9 @@ ENV
     a2ensite -q nwatch.conf
 
     systemctl daemon-reload
-    for apache_php_ini in /etc/php/*/apache2/php.ini; do
-        [ -f "$apache_php_ini" ] || continue
-        install_php_hardening "$apache_php_ini" || {
+    for apache_phpini in /etc/php/*/apache2/php.ini; do
+        [ -f "$apache_phpini" ] || continue
+        install_php_hardening "$apache_phpini" || {
             log "ERROR: cannot write 99-project-php-hardening.ini -abort"
             exit 1
         }
@@ -1354,8 +1354,8 @@ do_update() {
     update_target "$db_file" 640 root:www-data
     update_target /var/log/nwatch.log 640
     update_target /etc/logrotate.d/nwatch
-    update_target "$update_cron_file"
-    update_target "${update_cron_file}.lock" 600
+    update_target "$update_cronfile"
+    update_target "${update_cronfile}.lock" 600
     [ -f /etc/apache2/ports.conf ] && [ ! -L /etc/apache2/ports.conf ] \
         || update_error "ports.conf is missing or invalid"
     [ -f /etc/apache2/sites-available/nwatch.conf ] && [ ! -L /etc/apache2/sites-available/nwatch.conf ] \
@@ -1499,9 +1499,9 @@ do_status() {
     else
         echo "$nwatch_env not found"
     fi
-    if [ -f "$ports_mode_file" ]; then
-        echo "Ports mode : $(grep '^PORTS_MODE=' "$ports_mode_file" | cut -d= -f2- | tr -d '"')"
-        echo "Ports target : $(grep '^PORTS_TARGET_IP=' "$ports_mode_file" | cut -d= -f2- | tr -d '"')"
+    if [ -f "$ports_modefile" ]; then
+        echo "Ports mode : $(grep '^PORTS_MODE=' "$ports_modefile" | cut -d= -f2- | tr -d '"')"
+        echo "Ports target : $(grep '^PORTS_TARGET_IP=' "$ports_modefile" | cut -d= -f2- | tr -d '"')"
     fi
 
     echo ""
@@ -1511,7 +1511,7 @@ do_status() {
         sqlite3 "$db_file" "SELECT status, COUNT(*) FROM devices GROUP BY status;" 2>/dev/null | sed 's/^/ /'
         echo "Ports (active mode):"
         local ports_mode=server
-        grep -qx 'PORTS_MODE="target"' "$ports_mode_file" 2>/dev/null && ports_mode=target
+        grep -qx 'PORTS_MODE="target"' "$ports_modefile" 2>/dev/null && ports_mode=target
         sqlite3 "$db_file" "SELECT status, COUNT(*) FROM port_scan_state WHERE source='$ports_mode' GROUP BY status;" 2>/dev/null | sed 's/^/ /'
     else
         echo "$db_file not found"

@@ -54,8 +54,8 @@ _pid_is_scrcpy() {
     [[ "$(cat "/proc/$pid/comm" 2>/dev/null)" == "scrcpy" ]]
 }
 show_error() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: ${1//\\n/ } -abort" >&2
-    zenity --error --title="droid2pc Error" --text="$1" --timeout=5 2>/dev/null
+    echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: $1 -abort" >&2
+    zenity --error --title="droid2pc Error" --text="$2" --timeout=5 2>/dev/null
     exit 1
 }
 
@@ -69,7 +69,7 @@ pid_file="/run/user/$(id -u)/scrcpy.pid"
 check_device() {
     adb start-server > /dev/null 2>&1 200>&-
     if ! adb devices 200>&- | grep -w "device" > /dev/null; then
-        show_error "No ADB device connected.\n\nPlease:\n1. Enable USB debugging on your Android device\n2. Connect the phone via USB\n3. Authorize the PC on your device"
+        show_error "no ADB device connected" "No ADB device connected.\n\nPlease:\n1. Enable USB debugging on your Android device\n2. Connect the phone via USB\n3. Authorize the PC on your device"
     fi
 }
 
@@ -88,7 +88,7 @@ start() {
 
     check_device
     if pgrep -x scrcpy > /dev/null; then
-        show_error "scrcpy is already running.\n\nClose the existing instance first."
+        show_error "scrcpy is already running" "scrcpy is already running.\n\nClose the existing instance first."
     fi
     nohup scrcpy --max-size 1024 > /dev/null 2>&1 200>&- &
     local new_pid=$!
@@ -98,7 +98,7 @@ start() {
         show_info "scrcpy started successfully (PID: $new_pid)"
     else
         rm -f "$pid_file"
-        show_error "scrcpy failed to start.\n\nCheck that your Android device is connected and USB debugging is enabled."
+        show_error "scrcpy failed to start" "scrcpy failed to start.\n\nCheck that your Android device is connected and USB debugging is enabled."
     fi
 }
 
@@ -142,7 +142,8 @@ case "${1:-}" in
     --status) status ;;
     *)
         echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: invalid option -abort" >&2
-        show_error "Usage: $0 {--start|--stop|--status}"
+        echo "Usage: $0 {--start|--stop|--status}" >&2
+        exit 1
         ;;
 esac
 

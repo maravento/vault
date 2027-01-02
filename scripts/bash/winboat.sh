@@ -396,8 +396,8 @@ uninstall_winboat() {
     fi
 
     # Remove Winboat Docker volumes
-    if winboat_volumes_all=$(docker volume ls --format "{{.Name}}" 2>/dev/null); then
-        winboat_volumes=$(echo "$winboat_volumes_all" | grep -i winboat || true)
+    if winboat_allvolumes=$(docker volume ls --format "{{.Name}}" 2>/dev/null); then
+        winboat_volumes=$(echo "$winboat_allvolumes" | grep -i winboat || true)
     else
         echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: cannot list volumes -alert"
         cleanup_failed=1

@@ -322,7 +322,7 @@ mount_stop() {
             if fusermount -u "$service_path" 2>/dev/null; then
                 echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: $service_name unmounted"
             else
-                echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: graceful unmount failed for $service_name, forcing -alert"
+                echo "$(date '+%Y-%m-%d %H:%M:%S') WARNING: graceful unmount failed: $service_name, forcing -alert"
                 if [[ $(findmnt --kernel --raw --noheadings --output FSTYPE,SOURCE --mountpoint "$service_path") == "fuse.rclone $service_name:" ]] &&
                    fusermount -uz "$service_path"; then
                     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: $service_name force-unmounted"

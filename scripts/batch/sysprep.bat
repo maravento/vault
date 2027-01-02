@@ -102,7 +102,7 @@ if defined timezone set "timezone=%timezone:)=^)%"
 
 for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "(Get-LocalUser -Name $env:USERNAME).PrincipalSource"`) do set "acctsource=%%a"
 if /i "%acctsource%"=="MicrosoftAccount" (
-    echo ERROR: This account is a Microsoft account. Sysprep requires a local account -abort.
+    echo ERROR: Microsoft account, sysprep needs a local one -abort
     pause
     exit /b 1
 )
@@ -110,19 +110,19 @@ if /i "%acctsource%"=="MicrosoftAccount" (
 set "bl_status="
 for /f "usebackq delims=" %%S in (`powershell -NoProfile -Command "(Get-BitLockerVolume -MountPoint $env:SystemDrive).ProtectionStatus"`) do set "bl_status=%%S"
 if "%bl_status%"=="On" (
-    echo ERROR: BitLocker is enabled on %systemdrive%. Disable it before running Sysprep -abort.
+    echo ERROR: BitLocker is on, disable it first -abort
     pause
     exit /b 1
 )
 if not "%bl_status%"=="Off" (
-    echo ERROR: Cannot read the BitLocker status of %systemdrive% -abort.
+    echo ERROR: cannot read BitLocker status of %systemdrive% -abort
     pause
     exit /b 1
 )
 
 for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "(Get-NetConnectionProfile | Where-Object {$_.IPv4Connectivity -eq 'Internet' -or $_.IPv6Connectivity -eq 'Internet'}).Count"`) do set "netcount=%%a"
 if not "%netcount%"=="0" (
-    echo ERROR: An active network connection was detected. Disconnect from the network before running Sysprep -abort.
+    echo ERROR: active network, disconnect it first -abort
     pause
     exit /b 1
 )
@@ -173,7 +173,7 @@ start /wait PowerShell.exe -NoProfile -Command "& {Start-Process -Wait PowerShel
 
 powershell -NoProfile -Command "try { $f='%tmpdir%\sysprep_unattend.xml'; [xml]$x=Get-Content -Raw -LiteralPath $f; $n=New-Object Xml.XmlNamespaceManager $x.NameTable; $n.AddNamespace('u','urn:schemas-microsoft-com:unattend'); $x.SelectSingleNode('//u:AutoLogon/u:Password/u:Value',$n).InnerText=$env:pwd; $x.SelectSingleNode('//u:AutoLogon/u:Username',$n).InnerText=$env:USERNAME; $x.Save($f) } catch { exit 1 }"
 if errorlevel 1 (
-    echo ERROR: cannot write the password into the answer file -abort.
+    echo ERROR: cannot write password to answer file -abort
     pause
     exit /b 1
 )

@@ -192,18 +192,18 @@ check_internet
 # MAIN
 # ------------------------------------------------------------------------------
 
-ffs_work_dir=$(mktemp -d) || {
+ffs_workdir=$(mktemp -d) || {
     log "ERROR: cannot create temporary directory -abort"
     exit 1
 }
-trap 'rm -rf -- "$ffs_work_dir"' EXIT
-cd "$ffs_work_dir" || {
+trap 'rm -rf -- "$ffs_workdir"' EXIT
+cd "$ffs_workdir" || {
     log "ERROR: cannot enter temporary directory -abort"
     exit 1
 }
-ffsfile="$ffs_work_dir/FreeFileSync.tar.gz"
-ffsrun="$ffs_work_dir/FreeFileSync.run"
-ffspage="$ffs_work_dir/download.php"
+ffsfile="$ffs_workdir/FreeFileSync.tar.gz"
+ffsrun="$ffs_workdir/FreeFileSync.run"
+ffspage="$ffs_workdir/download.php"
 url="https://www.freefilesync.org/download.php"
 user_agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Ubuntu Chromium/63.0.3239.84 Chrome/63.0.3239.84 Safari/537.36"
 

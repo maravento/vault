@@ -80,7 +80,7 @@ goto reboot
 call :bl_query
 if "%bl_status%"=="Off" exit /b 0
 if not "%bl_status%"=="On" (
-    echo ERROR: Cannot read the BitLocker status of %systemdrive%, nothing changed -abort 1>&2
+    echo ERROR: cannot read BitLocker status of %systemdrive% -abort 1>&2
     exit /b 1
 )
 echo.
@@ -97,7 +97,7 @@ manage-bde -protectors -disable %systemdrive% -RebootCount 1 >nul 2>&1
 if "%errorlevel%"=="0" set "bl_suspended=1"
 call :bl_query
 if not "%bl_status%"=="Off" (
-    echo ERROR: Cannot suspend BitLocker on %systemdrive%, boot entry not changed -abort 1>&2
+    echo ERROR: cannot suspend BitLocker on %systemdrive% -abort 1>&2
     call :bl_restore
     exit /b 1
 )
@@ -125,7 +125,7 @@ exit /b 0
 shutdown -r -f -t 4
 if errorlevel 1 (
     for /f "delims=" %%t in ('powershell -NoProfile -Command "Get-Date -Format 'yyyy-MM-dd HH:mm:ss'"') do set "ts=%%t"
-    echo !ts! ERROR: boot entry changed but reboot failed, reboot manually -abort 1>&2
+    echo !ts! ERROR: boot entry changed, reboot manually -abort 1>&2
     pause
     exit /b 1
 )

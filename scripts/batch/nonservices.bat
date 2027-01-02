@@ -95,7 +95,7 @@ if not errorlevel 1 (
 )
 set /a _retries+=1
 if %_retries% geq 15 (
-    echo Warning: %~1 did not start after waiting. Continuing...
+    echo WARNING: %~1 did not start, continuing -alert
     exit /b 1
 )
 ping 127.0.0.1 -n 2 >nul

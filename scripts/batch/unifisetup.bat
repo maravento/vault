@@ -38,7 +38,7 @@ echo ===========================================
 powershell -NoProfile -Command "if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 0 }; exit 1"
 if %errorlevel% neq 0 (
     if "%~1"=="elevated" (
-        echo ERROR: Administrator privileges not obtained -abort
+        call :log "ERROR: Administrator privileges not obtained -abort" con
         pause
         exit /b 1
     )
@@ -46,7 +46,7 @@ if %errorlevel% neq 0 (
     set "self=%~f0"
     powershell -NoProfile -Command "Start-Process cmd.exe -Verb RunAs -ArgumentList ('/s /c {0}{0}{1}{0} elevated{0}' -f [char]34, $env:self)"
     if errorlevel 1 (
-        echo ERROR: Elevation cancelled or failed -abort
+        call :log "ERROR: Elevation cancelled or failed -abort" con
         pause
         exit /b 1
     )
@@ -219,7 +219,7 @@ set "version_bad="
 if not defined version set "version_bad=1"
 for /f "delims=0123456789.+" %%c in ("%version%") do set "version_bad=1"
 if defined version_bad (
-    echo Error getting the latest version of JRE
+    call :log "ERROR: cannot get the latest JRE version -abort" con
     call :log "ERROR: cannot get the latest JRE version -abort"
     exit /b 1
 )
@@ -237,7 +237,7 @@ cd /d "%installpath%" || exit /b 1
 call :log "INFO: Downloading JRE to: %installpath%\!msi_filename!"
 call :get_file "!download_url!" "!msi_filename!"
 if errorlevel 1 (
-    echo Error downloading JRE
+    call :log "ERROR: JRE download failed with error !curl_error! -abort" con
     call :log "ERROR: JRE download failed with error !curl_error! -abort"
     exit /b 1
 )
@@ -254,7 +254,7 @@ call :log "INFO: Installing MSI: !latest_msi!"
 start /wait msiexec /i "!latest_msi!" ADDLOCAL=FeatureMain,FeatureEnvironment,FeatureJarFileRunWith,FeatureJavaHome INSTALLDIR="%ProgramFiles%\Temurin" /quiet >nul 2>&1
 set "msi_error=!errorlevel!"
 if !msi_error! NEQ 0 (
-    echo Error installing JRE
+    call :log "ERROR: JRE installation failed with error !msi_error! -abort" con
     call :log "ERROR: JRE installation failed with error !msi_error! -abort"
     exit /b 1
 )
@@ -530,9 +530,9 @@ if not exist "!folder_to_remove!" (
 :: Final check
 if exist "!folder_to_remove!" (
     echo.
-    echo WARNING: Could not completely remove: !folder_to_remove!
+    call :log "WARNING: cannot remove folder: !folder_to_remove! -alert" con
     echo The folder may contain locked files or require a system restart.
-    call :log "WARNING: Could not remove folder: !folder_to_remove!"
+    call :log "WARNING: cannot remove folder: !folder_to_remove! -alert"
     echo.
     echo The script will continue, but please manually delete this folder after reboot.
     timeout /t 3
@@ -605,7 +605,7 @@ if exist "%UserProfile%\Ubiquiti UniFi\" (
         REM Verify removal
         if exist "%UserProfile%\Ubiquiti UniFi\" (
             echo.
-            echo ERROR: Could not remove the folder completely.
+            call :log "ERROR: cannot remove the whole folder -abort" con
             echo Please manually delete: %UserProfile%\Ubiquiti UniFi\
             echo Then run the script again.
             call :log "ERROR: Failed to clean up folder -abort"
@@ -635,7 +635,7 @@ echo.
 echo Getting available versions of UniFi Network...
 curl --fail --location --connect-timeout 10 -s https://download.svc.ui.com/v1/software-downloads > temp_network.json
 if errorlevel 1 (
-    echo Error getting the UniFi version list.
+    call :log "ERROR: cannot get UniFi version list -abort" con
     call :log "ERROR: cannot get UniFi version list -abort"
     del temp_network.json
     echo.
@@ -660,7 +660,7 @@ cd /d "%installpath%" || (
 )
 call :get_file "!selected_url!" "UniFi-installer.exe"
 if errorlevel 1 (
-    echo Error downloading UniFi Network.
+    call :log "ERROR: UniFi download failed with error !curl_error! -abort" con
     call :log "ERROR: UniFi download failed with error !curl_error! -abort"
     del temp_network.json
     echo.
@@ -721,7 +721,7 @@ call :log "INFO: Running: %JAVA_PATH% -jar lib\ace.jar installsvc"
 "%JAVA_PATH%" -jar lib\ace.jar installsvc >nul 2>&1
 set "service_error=!errorlevel!"
 if !service_error! neq 0 (
-    echo Error setting up service
+    call :log "ERROR: Service setup failed with error !service_error! -abort" con
     call :log "ERROR: Service setup failed with error !service_error! -abort"
     goto :cleanup_network
 )
@@ -1000,7 +1000,7 @@ set "destfile=%backupdir%\%product_name%_backup_%backup_date%.unf"
 
 copy "%sourcefile%" "%destfile%" /Y
 if %ERRORLEVEL% NEQ 0 (
-    echo Error copying the backup file
+    call :log "ERROR: cannot copy the backup file -abort" con
     echo.
     exit /b 1
 )
@@ -1039,12 +1039,19 @@ if "%system_ip%"=="" (
     exit /b 1
 )
 
+powershell -NoProfile -Command "$o='(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'; if ($env:system_ip -notmatch ('^'+$o+'(\.'+$o+'){3}$')) { exit 1 }"
+if errorlevel 1 (
+    call :log "ERROR: invalid IPv4 address -abort"
+    call :log "ERROR: invalid IPv4 address -abort" con
+    exit /b 1
+)
+
 set "backupFile=%UserProfile%\Ubiquiti UniFi\data\system.properties.bak"
 copy "%propsFile%" "%backupFile%" >nul
 if %errorlevel% == 0 (
     echo Backup created successfully
 ) else (
-    echo Error creating backup
+    call :log "ERROR: cannot create the backup -abort" con
     echo.
     exit /b 1
 )
@@ -1052,7 +1059,7 @@ if %errorlevel% == 0 (
 findstr /R "^system_ip=" "%propsFile%" >nul
 if %errorlevel% == 0 (
     echo.
-    echo ERROR: The IP already exists in the config file
+    call :log "ERROR: IP already in system.properties -abort" con
     echo.
     exit /b 1
 )

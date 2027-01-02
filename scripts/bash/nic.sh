@@ -182,7 +182,7 @@ UH_IPV4='^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]
 UH_CIDR='^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])/(3[0-2]|[12][0-9]|[0-9])$'
 
 # Current IPv4 configuration of each interface, read from NetworkManager
-declare -A ipv4_mode=() ipv4_addresses=() ipv4_gateway=() ipv4_dns=() ipv4_dns_only=() ipv4_routes=()
+declare -A ipv4_mode=() ipv4_addresses=() ipv4_gateway=() ipv4_dns=() ipv4_dnsonly=() ipv4_routes=()
 
 mod_name="netplanmgr"
 if ! [[ "$mod_name" =~ ^[a-zA-Z0-9_-]+$ ]]; then
@@ -515,7 +515,7 @@ read_ipv4_config() {
         done
         ipv4_dns[$iface]="${value//,/, }"
     fi
-    ipv4_dns_only[$iface]=$(nmcli -g ipv4.ignore-auto-dns connection show "$uuid" 2>/dev/null) || return 1
+    ipv4_dnsonly[$iface]=$(nmcli -g ipv4.ignore-auto-dns connection show "$uuid" 2>/dev/null) || return 1
 
     # each route is "target gateway [metric]"; any other form stops the switch
     value=$(nmcli -g ipv4.routes connection show "$uuid" 2>/dev/null) || return 1
@@ -533,11 +533,11 @@ read_ipv4_config() {
 # Deactivate all YAML files (rename with .npswitch.bak extension)
 deactivate_all_yaml_files() {
     local count
-    count=$(find "$netplan_dir" -maxdepth 1 -type f -name '*.yaml' -not -name '*.yaml.bak' -print | wc -l)
+    count=$(find "$netplan_dir" -maxdepth 1 -type f -name '*.yaml' -print | wc -l)
     if [ "$count" -eq 0 ]; then
         echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: no active YAML files -skip"
     else
-        if ! find "$netplan_dir" -maxdepth 1 -type f -name '*.yaml' -not -name '*.yaml.bak' \
+        if ! find "$netplan_dir" -maxdepth 1 -type f -name '*.yaml' \
             -exec sh -c 'for f in "$@"; do mv -- "$f" "$f.npswitch.bak" || exit 1; done' sh {} + 2>/dev/null; then
             echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot deactivate YAML files -abort" >&2
             exit 1
@@ -593,7 +593,7 @@ EOF
                 echo "      dhcp4: false"
             else
                 echo "      dhcp4: true"
-                if [ "${ipv4_dns_only[$iface]:-}" = yes ]; then
+                if [ "${ipv4_dnsonly[$iface]:-}" = yes ]; then
                     echo "      dhcp4-overrides:"
                     echo "        use-dns: false"
                 fi
@@ -815,7 +815,7 @@ network:
   renderer: NetworkManager
 EOF
     then
-        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot write $nm_file -abort" >&2
+        echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: cannot write $(basename "$nm_file") -abort" >&2
         exit 1
     fi
     if ! chown root:root "$nm_file"; then
@@ -890,7 +890,6 @@ show_status() {
     echo -e "Active netplan files:"
     if ls "$netplan_dir"/*.yaml &>/dev/null; then
         for yaml in "$netplan_dir"/*.yaml; do
-            [[ "$yaml" == *.yaml.bak ]] && continue
             echo "- $(basename "$yaml")"
         done
     else
@@ -1736,13 +1735,11 @@ action_cancel=Cancel
 validate_success=YAML configuration is valid
 validate_failed=Validation failed
 save_success=File saved successfully
-save_failed=Failed to save file
 apply_success=Configuration applied successfully
 apply_failed=Failed to apply configuration
 file_error=File not specified or not found
 editing=Editing
 no_files=No Netplan YAML files found in /etc/netplan
-applying=Applying configuration...
 index=Webmin Index
 EOF
 
@@ -1760,13 +1757,11 @@ action_cancel=Cancelar
 validate_success=La configuracion YAML es valida
 validate_failed=La validacion fallo
 save_success=Archivo guardado exitosamente
-save_failed=Fallo al guardar el archivo
 apply_success=Configuracion aplicada con exito
 apply_failed=Fallo al aplicar la configuracion
 file_error=Archivo no especificado o no encontrado
 editing=Editando
 no_files=No se encontraron archivos YAML de Netplan en /etc/netplan
-applying=Aplicando configuracion...
 index=Indice de Webmin
 EOF
 

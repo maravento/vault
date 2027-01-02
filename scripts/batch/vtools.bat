@@ -91,7 +91,7 @@ if /I "%svcstate%"=="Running" (
 
     :: Start the service with error handling
     powershell -NoProfile -Command "Start-Service -Name 'vdservice'" || (
-        echo ERROR: Failed to start vdservice service.
+        echo ERROR: cannot start vdservice -abort
         exit /b 1
     )
 )
@@ -101,7 +101,7 @@ tasklist /FI "IMAGENAME eq vdagent.exe" | find /I "vdagent.exe" >nul
 if %errorlevel%==0 (
     echo vdagent.exe is running.
 ) else (
-    echo ERROR: vdagent.exe is not running.
+    echo ERROR: vdagent.exe is not running -abort
     exit /b 1
 )
 
@@ -121,13 +121,13 @@ for /F "usebackq delims=" %%v in (`powershell -NoProfile -Command ^
     "}"`) do set "version=%%v"
 
 if not defined version (
-    echo Error: Could not detect the version
+    echo ERROR: cannot detect the version -abort
     exit /b 1
 )
 set "version_bad="
 for /f "delims=v0123456789." %%c in ("%version%") do set "version_bad=1"
 if defined version_bad (
-    echo Error: Invalid WinFSP version: %version%
+    echo ERROR: invalid WinFSP version: %version% -abort
     exit /b 1
 )
 echo Detected version: %version%
@@ -147,7 +147,7 @@ for /F "usebackq delims=" %%f in (`powershell -NoProfile -Command ^
     "}"`) do set "msi_name=%%f"
 
 if not defined msi_name (
-    echo Error: MSI file name not found
+    echo ERROR: MSI file name not found -abort
     exit /b 1
 )
 echo MSI file found: %msi_name%
@@ -183,7 +183,7 @@ del "%PSFILE%"
 del virtio.html
 
 if not defined latest (
-    echo ERROR: Could not extract the latest version.
+    echo ERROR: cannot get the latest version -abort
     exit /b 1
 )
 
@@ -202,7 +202,7 @@ echo Configuring VirtioFsSvc service...
 set "VIRTIOFS_EXE=%ProgramFiles%\Virtio-Win\VioFS\virtiofs.exe"
 :: check .exe
 if not exist "%VIRTIOFS_EXE%" (
-    echo ERROR: virtiofs.exe not found at "%VIRTIOFS_EXE%"
+    echo ERROR: virtiofs.exe not found -abort
     echo Make sure VirtIO Guest Tools were installed correctly.
     exit /b 1
 )
@@ -232,7 +232,7 @@ if /I "%svcstate%"=="Running" (
 
     :: error handling
     powershell -NoProfile -Command "Start-Service -Name 'VirtioFsSvc'" || (
-        echo ERROR: Failed to start VirtioFsSvc service.
+        echo ERROR: cannot start VirtioFsSvc -abort
         exit /b 1
     )
 )
@@ -270,6 +270,6 @@ if "%http_code%"=="410" set "dl_label=BROKEN: %http_code%"
 if %curl_error% equ 28 set "dl_label=TIMEOUT:"
 echo %dl_label% %~1
 if exist "%~2" del "%~2"
-echo ERROR: Failed to download %~2, curl code %curl_error%
+echo ERROR: cannot download %~2, curl code %curl_error% -abort
 exit /b 1
 

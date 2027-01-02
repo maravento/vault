@@ -266,9 +266,9 @@ install_joomla() {
     check_internet
 
     # existing configurations that will be modified: ask first
-    local existing_configs=() apache_php_ini config_answer
-    for apache_php_ini in /etc/php/*/apache2/php.ini; do
-        [ -f "$apache_php_ini" ] && existing_configs+=("$apache_php_ini")
+    local existing_configs=() apache_phpini config_answer
+    for apache_phpini in /etc/php/*/apache2/php.ini; do
+        [ -f "$apache_phpini" ] && existing_configs+=("$apache_phpini")
     done
     if [ "${#existing_configs[@]}" -gt 0 ]; then
         echo "Joomla will modify these existing configurations:"

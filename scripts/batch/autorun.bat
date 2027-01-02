@@ -68,7 +68,7 @@ if /i not "%VALUE%"=="0xff" (
 reg delete "%KEY%" /v NoDriveTypeAutoRun /f >nul
 if errorlevel 1 (
     echo.
-    echo ERROR: Failed to delete registry value.
+    echo ERROR: cannot delete registry value -abort
     goto :End
 )
 echo.
@@ -86,7 +86,7 @@ if /i "%VALUE%"=="0xff" (
 reg add "%KEY%" /v NoDriveTypeAutoRun /t REG_DWORD /d 0xFF /f >nul
 if errorlevel 1 (
     echo.
-    echo ERROR: Failed to write registry value.
+    echo ERROR: cannot write registry value -abort
     goto :End
 )
 echo.

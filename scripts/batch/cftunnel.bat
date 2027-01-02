@@ -16,7 +16,7 @@ setlocal DisableDelayedExpansion
 set "CFTUNNEL_SELF=%~f0"
 set "CFTUNNEL_ACTION=%~1"
 if not "%~2"=="" (
-    echo ERROR: Expected a single action -abort 1>&2
+    for /f "delims=" %%I in ('powershell -NoProfile -Command "Get-Date -Format 'yyyy-MM-dd HH:mm:ss'"') do echo %%I ERROR: expected a single action -abort 1>&2
     exit /b 1
 )
 set "CFTUNNEL_PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"

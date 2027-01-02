@@ -251,21 +251,21 @@ UH_UINT='^(0|[1-9][0-9]*)$'
 
 # CONFIGURATION
 # Declare the application paths, ports and component flags
-aibase_dir="/home/$local_user/aiworker"
+ai_basedir="/home/$local_user/aiworker"
 openwebui_port=3000
 ollama_port=11434
 portainer_port=9000
 
 # Ensure the base directory exists and belongs to the local user from the start
-sudo -u "$local_user" bash -c "mkdir -p \"$aibase_dir\""
+sudo -u "$local_user" bash -c "mkdir -p \"$ai_basedir\""
 
 has_gpu=false
-hasnvidia_docker=false
+nvidia_hasdocker=false
 
 # GPU Detection
 detect_gpu() {
     has_gpu=false
-    hasnvidia_docker=false
+    nvidia_hasdocker=false
     local gpu_names docker_runtimes
 
     if ! command -v nvidia-smi &>/dev/null; then
@@ -289,7 +289,7 @@ detect_gpu() {
         abort "cannot query Docker runtimes -abort"
     fi
     if grep -Fxq nvidia <<< "$docker_runtimes"; then
-        hasnvidia_docker=true
+        nvidia_hasdocker=true
     fi
     return 0
 }
@@ -316,7 +316,7 @@ detect_native_components() {
     native_ollama=false
     native_openwebui=false
     native_portainer=false
-    webuiport_used=false
+    openwebui_portused=false
     native_failed=()
 
     # ss exits 0 on some failures, so any diagnostic also means the check failed
@@ -342,7 +342,7 @@ detect_native_components() {
         native_openwebui=true
     fi
     if port_used_outside_docker "$openwebui_port" "$tcp_listeners"; then
-        webuiport_used=true
+        openwebui_portused=true
     fi
 
     # Portainer native: process on port 9000 outside Docker
@@ -420,7 +420,7 @@ text_reset=''
 header() {
     echo ""
     echo "==== $1 ===="
-    echo -e " ${text_dim}Base directory: ${text_white}${aibase_dir}${text_reset}"
+    echo -e " ${text_dim}Base directory: ${text_white}${ai_basedir}${text_reset}"
 }
 
 ok() { info "$*"; }
@@ -531,11 +531,11 @@ install_docker() {
             rm -rf -- "$key_stage"
             exit 1
         fi
-        dockergpg_fingerprint=$(gpg --with-fingerprint --with-colons "$key_stage/key.asc" 2>/dev/null \
+        docker_actualfpr=$(gpg --with-fingerprint --with-colons "$key_stage/key.asc" 2>/dev/null \
             | awk -F: '/^fpr/{print $10; exit}')
-        dockergpg_expected="9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
-        if [ "$dockergpg_fingerprint" != "$dockergpg_expected" ]; then
-            err "[1/2] Got: ${dockergpg_fingerprint:-<empty>}"
+        docker_expectedfpr="9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
+        if [ "$docker_actualfpr" != "$docker_expectedfpr" ]; then
+            err "[1/2] Got: ${docker_actualfpr:-<empty>}"
             err "[2/2] Docker GPG key fingerprint mismatch -abort"
             rm -rf -- "$key_stage"
             exit 1
@@ -599,11 +599,11 @@ install_docker() {
 # GPU SUPPORT
 # Install NVIDIA container support when a compatible GPU is detected
 install_nvidia_docker() {
-    if [ "$has_gpu" = true ] && [ "$hasnvidia_docker" = false ]; then
+    if [ "$has_gpu" = true ] && [ "$nvidia_hasdocker" = false ]; then
         step "Installing NVIDIA Container Toolkit"
 
         # Add NVIDIA repository - using keyrings (apt-key is deprecated)
-        local key_dir=/etc/apt/keyrings key_stage nvidia_key_fpr
+        local key_dir=/etc/apt/keyrings key_stage nvidia_keyfpr
         if ! mkdir -p -- "$key_dir" || ! key_stage=$(mktemp -d "$key_dir/nvidia-docker-key.XXXXXX"); then
             err "Cannot stage NVIDIA Docker GPG key -abort"
             exit 1
@@ -613,9 +613,9 @@ install_nvidia_docker() {
             rm -rf -- "$key_stage"
             exit 1
         fi
-        if ! nvidia_key_fpr=$(gpg --batch --with-colons --show-keys "$key_stage/key.asc" |
+        if ! nvidia_keyfpr=$(gpg --batch --with-colons --show-keys "$key_stage/key.asc" |
             awk -F: '$1 == "pub" { primary = 1 } $1 == "fpr" && primary { print $10; primary = 0 }') ||
-           [[ "$nvidia_key_fpr" != C95B321B61E88C1809C4F759DDCAE044F796ECB0 ]]; then
+           [[ "$nvidia_keyfpr" != C95B321B61E88C1809C4F759DDCAE044F796ECB0 ]]; then
             rm -rf -- "$key_stage"
             err "NVIDIA GPG key fingerprint mismatch -abort"
             exit 1
@@ -629,16 +629,16 @@ install_nvidia_docker() {
         fi
         rm -rf -- "$key_stage"
         # Add repo with signed-by pointing to its own keyring (not the global one)
-        nvidia_repo_tmp=$(mktemp)
+        nvidia_repofile=$(mktemp)
         if ! download_file "download NVIDIA repository" \
-            "https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list" "$nvidia_repo_tmp"; then
+            "https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list" "$nvidia_repofile"; then
             err "cannot download the NVIDIA repository list -abort"
-            rm -f "$nvidia_repo_tmp"
+            rm -f "$nvidia_repofile"
             exit 1
         fi
         sed 's|deb https://|deb [signed-by=/etc/apt/keyrings/nvidia-docker.gpg] https://|g' \
-            "$nvidia_repo_tmp" | tee /etc/apt/sources.list.d/nvidia-docker.list > /dev/null
-        rm -f "$nvidia_repo_tmp"
+            "$nvidia_repofile" | tee /etc/apt/sources.list.d/nvidia-docker.list > /dev/null
+        rm -f "$nvidia_repofile"
 
         retry_cmd "update package lists" apt-get update || abort "package list update failed -abort"
         retry_cmd "install packages" apt-get install -y nvidia-container-toolkit || abort "package installation failed -abort"
@@ -664,7 +664,7 @@ EOF
         fi
 
         systemctl restart docker
-        hasnvidia_docker=true
+        nvidia_hasdocker=true
         ok "NVIDIA Container Toolkit installed"
     fi
 }
@@ -674,14 +674,14 @@ EOF
 create_docker_compose() {
         step "Creating docker-compose.yml"
 
-        mkdir -p "${aibase_dir}"
+        mkdir -p "${ai_basedir}"
 
         # Determine GPU runtime for Ollama
         local ollama_runtime=""
-        local ollamagpu_devices=""
-        if [ "$hasnvidia_docker" = true ]; then
+        local ollama_gpudevices=""
+        if [ "$nvidia_hasdocker" = true ]; then
                 ollama_runtime="    runtime: nvidia"
-                ollamagpu_devices="
+                ollama_gpudevices="
     deploy:
       resources:
         reservations:
@@ -691,7 +691,7 @@ create_docker_compose() {
               capabilities: [gpu]"
         fi
 
-        cat > "${aibase_dir}/docker-compose.yml" << EOF
+        cat > "${ai_basedir}/docker-compose.yml" << EOF
 services:
   # Ollama service - AI model runner
   ollama:
@@ -699,12 +699,12 @@ services:
     container_name: ollama
     restart: always
     volumes:
-      - ${aibase_dir}/ollama/models:/root/.ollama
+      - ${ai_basedir}/ollama/models:/root/.ollama
     ports:
       - "127.0.0.1:${ollama_port}:11434"
     environment:
       - OLLAMA_HOST=0.0.0.0
-${ollama_runtime}${ollamagpu_devices}
+${ollama_runtime}${ollama_gpudevices}
 
   # Open WebUI - Chat interface
   open-webui:
@@ -712,7 +712,7 @@ ${ollama_runtime}${ollamagpu_devices}
     container_name: open-webui
     restart: always
     volumes:
-      - ${aibase_dir}/open-webui/data:/app/backend/data
+      - ${ai_basedir}/open-webui/data:/app/backend/data
     ports:
       - "${openwebui_port}:8080"
     environment:
@@ -731,7 +731,7 @@ EOF
 deploy_stack() {
     step "Deploying AI Stack with Docker Compose"
 
-    cd "${aibase_dir}" || { err "Cannot cd to ${aibase_dir} -abort"; return 1; }
+    cd "${ai_basedir}" || { err "Cannot cd to ${ai_basedir} -abort"; return 1; }
 
     # Pull images with retry logic (large images can fail on unstable connections)
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Pulling Docker images (may take several minutes)..."
@@ -767,7 +767,7 @@ require_ollama_running() {
     fi
     if ! docker ps --format '{{.Names}}' | grep -q "^ollama$"; then
         err "Ollama container is not running -abort"
-        info "cd ${aibase_dir} && docker compose up -d"
+        info "cd ${ai_basedir} && docker compose up -d"
         return 1
     fi
 }
@@ -875,11 +875,11 @@ remove_model() {
     echo ""
 
     if [[ "$choice" =~ $UH_UINT ]] && [ "${#choice}" -le 5 ] && [ "$choice" -ge 1 ] && [ "$choice" -le "${#models_list[@]}" ]; then
-        local model_to_remove="${models_list[$((choice-1))]}"
-        read -rp " Remove model '$model_to_remove'? [y/N]: " confirm
+        local ollama_removemodel="${models_list[$((choice-1))]}"
+        read -rp " Remove model '$ollama_removemodel'? [y/N]: " confirm
         if [[ "$confirm" =~ ^[yY]$ ]]; then
-            docker exec ollama ollama rm "$model_to_remove"
-            ok "Model '$model_to_remove' removed"
+            docker exec ollama ollama rm "$ollama_removemodel"
+            ok "Model '$ollama_removemodel' removed"
         else
             info "Cancelled"
         fi
@@ -1072,12 +1072,12 @@ install_opencode() {
     fi
 
     # Verify pnpm version >= 11
-    local pnpm_version pnpm_ver_full
-    pnpm_ver_full=$(sudo -u "$local_user" bash -c "$pnpm_env; pnpm --version 2>/dev/null" || echo 'unknown')
+    local pnpm_version pnpm_fullversion
+    pnpm_fullversion=$(sudo -u "$local_user" bash -c "$pnpm_env; pnpm --version 2>/dev/null" || echo 'unknown')
     # major version number, empty if unknown
-    pnpm_version=$(echo "$pnpm_ver_full" | grep -oE '^[0-9]+' || true)
+    pnpm_version=$(echo "$pnpm_fullversion" | grep -oE '^[0-9]+' || true)
     if [ -z "$pnpm_version" ] || [ "$pnpm_version" -lt 11 ]; then
-        err "pnpm 11+ required (found: $pnpm_ver_full) -abort"
+        err "pnpm 11+ required (found: $pnpm_fullversion) -abort"
         info "Upgrade with: pnpm self-update"
         return 1
     fi
@@ -1446,23 +1446,23 @@ menu_opencode_desktop() {
 
 # Optional GUI app - downloaded from GitHub Releases, NOT in Docker
 
-opencodedesktop_repo="anomalyco/opencode"
-opencodedesktopstate_file="${aibase_dir}/.opencode-desktop-state"
-opencodedesktopappimage_dir="${aibase_dir}/opencode-desktop"
-opencodedesktopappimage_path="${opencodedesktopappimage_dir}/OpenCodeDesktop.AppImage"
+opencode_repo="anomalyco/opencode"
+opencode_statefile="${ai_basedir}/.opencode-desktop-state"
+opencode_appimagedir="${ai_basedir}/opencode-desktop"
+opencode_appimagefile="${opencode_appimagedir}/OpenCodeDesktop.AppImage"
 # The .deb's dpkg package name isn't predictable (observed in the wild as
 # plain "opencode", not "opencode-desktop"), but the Electron binary it
 # installs is a stable marker we can reverse-lookup the real package from.
-opencodedesktopbin_marker="/opt/OpenCode/@opencode-aidesktop"
+opencode_markerfile="/opt/OpenCode/@opencode-aidesktop"
 
 # Read a single key (FORMAT, VERSION, PKG) from the OpenCode Desktop state file
 _opencode_desktop_state_get() {
     local key="$1"
-    [ -f "$opencodedesktopstate_file" ] || return 0
+    [ -f "$opencode_statefile" ] || return 0
     # The trailing || true matters: under `set -e -o pipefail`, grep finding
     # no match (a normal, expected outcome here) would otherwise be treated
     # as a failure and silently kill the whole script.
-    grep "^${key}=" "$opencodedesktopstate_file" 2>/dev/null | tail -1 | cut -d= -f2- || true
+    grep "^${key}=" "$opencode_statefile" 2>/dev/null | tail -1 | cut -d= -f2- || true
 }
 
 # Persist which format is installed (appimage or deb), its version, and --
@@ -1474,8 +1474,8 @@ _opencode_desktop_state_write() {
         echo "FORMAT=$format"
         echo "VERSION=$version"
         [ -n "$pkg" ] && echo "PKG=$pkg"
-    } > "$opencodedesktopstate_file"
-    chown "$local_user" "$opencodedesktopstate_file"
+    } > "$opencode_statefile"
+    chown "$local_user" "$opencode_statefile"
 }
 
 # Detect the installed format ("deb" or "appimage"), if any.
@@ -1492,11 +1492,11 @@ _opencode_desktop_detect() {
             [ -n "$pkg" ] && dpkg -s "$pkg" &>/dev/null 2>&1 && { echo "deb"; return 0; }
             ;;
         appimage)
-            [ -f "$opencodedesktopappimage_path" ] && { echo "appimage"; return 0; }
+            [ -f "$opencode_appimagefile" ] && { echo "appimage"; return 0; }
             ;;
     esac
     # Fallback detection (state file missing, stale, or installed outside this script)
-    if [ -f "$opencodedesktopappimage_path" ]; then
+    if [ -f "$opencode_appimagefile" ]; then
         echo "appimage"
         return 0
     fi
@@ -1520,8 +1520,8 @@ _opencode_desktop_deb_pkg() {
         return 0
     fi
 
-    if [ -e "$opencodedesktopbin_marker" ]; then
-        pkg=$(dpkg -S "$opencodedesktopbin_marker" 2>/dev/null | cut -d: -f1 | head -1 || true)
+    if [ -e "$opencode_markerfile" ]; then
+        pkg=$(dpkg -S "$opencode_markerfile" 2>/dev/null | cut -d: -f1 | head -1 || true)
         if [ -n "$pkg" ] && dpkg -s "$pkg" &>/dev/null 2>&1; then
             echo "$pkg"
             return 0
@@ -1545,7 +1545,7 @@ _opencode_desktop_deb_pkg() {
 _opencode_desktop_release_json() {
     # || true: a failed/rate-limited request must not kill the script -- the
     # caller checks for an empty result and falls back accordingly.
-    curl -fsSL "https://api.github.com/repos/${opencodedesktop_repo}/releases/latest" 2>/dev/null || true
+    curl -fsSL "https://api.github.com/repos/${opencode_repo}/releases/latest" 2>/dev/null || true
 }
 
 _opencode_desktop_version_from_json() {
@@ -1594,7 +1594,7 @@ _opencode_desktop_resolve_release() {
         # GitHub API unreachable/rate-limited -- fall back to the redirect
         # trick: /releases/latest redirects to /releases/tag/<version>
         version=$(curl -fsSL -o /dev/null -w '%{url_effective}' \
-            "https://github.com/${opencodedesktop_repo}/releases/latest" 2>/dev/null | sed -E 's#.*/tag/##' || true)
+            "https://github.com/${opencode_repo}/releases/latest" 2>/dev/null | sed -E 's#.*/tag/##' || true)
     fi
 
     if [ -z "$url" ] && [ -n "$version" ]; then
@@ -1612,7 +1612,7 @@ _opencode_desktop_resolve_release() {
         # Unverified -- may 404 if the convention changed again.
         local guess_arch
         guess_arch=$(_opencode_desktop_guess_arch_for_ext "$ext")
-        url="https://github.com/${opencodedesktop_repo}/releases/download/${version}/opencode-desktop-linux-${guess_arch}.${ext}"
+        url="https://github.com/${opencode_repo}/releases/download/${version}/opencode-desktop-linux-${guess_arch}.${ext}"
         warn "using unverified download URL -fallback" >&2
     fi
 
@@ -1801,10 +1801,10 @@ install_opencode_desktop() {
             retry_cmd "install packages" apt-get install -y libfuse2 &>/dev/null || abort "package installation failed -abort"
         fi
 
-        sudo -u "$local_user" bash -c "mkdir -p '$opencodedesktopappimage_dir'"
-        mv -T -- "$asset_tmp" "$opencodedesktopappimage_path"
-        chown "$local_user" "$opencodedesktopappimage_path"
-        chmod +x "$opencodedesktopappimage_path"
+        sudo -u "$local_user" bash -c "mkdir -p '$opencode_appimagedir'"
+        mv -T -- "$asset_tmp" "$opencode_appimagefile"
+        chown "$local_user" "$opencode_appimagefile"
+        chmod +x "$opencode_appimagefile"
 
         local desktop_dir="/home/$local_user/.local/share/applications"
         mkdir -p "$desktop_dir"
@@ -1812,7 +1812,7 @@ install_opencode_desktop() {
 [Desktop Entry]
 Name=OpenCode Desktop
 Comment=AI coding agent (desktop app)
-Exec=${opencodedesktopappimage_path} --no-sandbox
+Exec=${opencode_appimagefile} --no-sandbox
 Icon=opencode-desktop
 Terminal=false
 Type=Application
@@ -1822,7 +1822,7 @@ EOF
 
         cat > /usr/local/bin/opencode-desktop << EOF
 #!/bin/bash
-exec ${opencodedesktopappimage_path} --no-sandbox "\$@"
+exec ${opencode_appimagefile} --no-sandbox "\$@"
 EOF
         chmod +x /usr/local/bin/opencode-desktop
 
@@ -1929,10 +1929,10 @@ update_opencode_desktop() {
             return 1
         fi
 
-        sudo -u "$local_user" bash -c "mkdir -p '$opencodedesktopappimage_dir'"
-        mv -T -- "$asset_tmp" "$opencodedesktopappimage_path"
-        chown "$local_user" "$opencodedesktopappimage_path"
-        chmod +x "$opencodedesktopappimage_path"
+        sudo -u "$local_user" bash -c "mkdir -p '$opencode_appimagedir'"
+        mv -T -- "$asset_tmp" "$opencode_appimagefile"
+        chown "$local_user" "$opencode_appimagefile"
+        chmod +x "$opencode_appimagefile"
 
         _opencode_desktop_state_write "appimage" "$version"
         ok "OpenCode Desktop updated to $version"
@@ -1976,8 +1976,8 @@ uninstall_opencode_desktop() {
         fi
         ok "OpenCode Desktop package removed ($pkg_name)"
     else
-        rm -f "$opencodedesktopappimage_path"
-        rmdir "$opencodedesktopappimage_dir" 2>/dev/null || true
+        rm -f "$opencode_appimagefile"
+        rmdir "$opencode_appimagedir" 2>/dev/null || true
         rm -f /usr/local/bin/opencode-desktop
         rm -f "/home/$local_user/.local/share/applications/opencode-desktop.desktop"
         ok "OpenCode Desktop (AppImage) removed"
@@ -2002,7 +2002,7 @@ uninstall_opencode_desktop() {
         fi
     fi
 
-    rm -f "$opencodedesktopstate_file"
+    rm -f "$opencode_statefile"
 }
 
 # ------------------------------------------------------------------------------
@@ -2016,7 +2016,9 @@ uninstall_open_webui() {
     step "Uninstalling Open Web UI"
 
     local containers
-    if ! containers=$(docker ps -a --format '{{.Names}}' 2>/dev/null); then
+    if ! command -v docker &>/dev/null; then
+        containers=""
+    elif ! containers=$(docker ps -a --format '{{.Names}}' 2>/dev/null); then
         abort "cannot list Docker containers -abort"
     fi
     if grep -Fxq 'open-webui' <<< "$containers"; then
@@ -2035,7 +2037,7 @@ uninstall_open_webui() {
 
         read -rp " Remove Open Web UI data? [y/N]: " confirm
         if [[ "$confirm" =~ ^[yY]$ ]]; then
-            rm -rf "${aibase_dir}/open-webui/data" \
+            rm -rf "${ai_basedir}/open-webui/data" \
                 || abort "cannot remove Open Web UI data -abort"
             ok "Open Web UI data removed"
         fi
@@ -2079,7 +2081,7 @@ uninstall_ollama_container() {
 
             read -rp " Remove downloaded models? [y/N]: " confirm
             if [[ "$confirm" =~ ^[yY]$ ]]; then
-                rm -rf "${aibase_dir}/ollama/models" \
+                rm -rf "${ai_basedir}/ollama/models" \
                     || abort "cannot remove downloaded models -abort"
                 ok "Models removed"
             fi
@@ -2173,8 +2175,8 @@ uninstall_all() {
 
     # AI Stack containers (Ollama + Open WebUI)
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: AI Stack containers (Ollama + Open WebUI)..."
-    if command -v docker &>/dev/null && [ -f "${aibase_dir}/docker-compose.yml" ]; then
-        if cd "${aibase_dir}" && docker compose down -v >/dev/null 2>&1; then
+    if command -v docker &>/dev/null && [ -f "${ai_basedir}/docker-compose.yml" ]; then
+        if cd "${ai_basedir}" && docker compose down -v >/dev/null 2>&1; then
             ok "Containers stopped and removed"
         else
             warn "Compose down failed, containers may remain -alert"
@@ -2253,15 +2255,16 @@ uninstall_all() {
     fi
 
     # AI data directory
-    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: AI data directory (${aibase_dir})..."
-    if [ -d "${aibase_dir}" ]; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: AI data directory (${ai_basedir})..."
+    cd / || abort "cannot change to root directory -abort"
+    if [ -d "${ai_basedir}" ]; then
         read -rp " Remove all AI data? [y/N]: " remove_data
         if [[ "$remove_data" =~ ^[yY]$ ]]; then
-            if [ -d "${aibase_dir}/lmstudio" ]; then
-                find "${aibase_dir}" -mindepth 1 -maxdepth 1 ! -name "lmstudio" -exec rm -rf {} +
+            if [ -d "${ai_basedir}/lmstudio" ]; then
+                find "${ai_basedir}" -mindepth 1 -maxdepth 1 ! -name "lmstudio" -exec rm -rf {} +
                 ok "Data removed (lmstudio directory preserved)"
             else
-                rm -rf "${aibase_dir}"
+                rm -rf "${ai_basedir}"
                 ok "Data removed"
             fi
         else
@@ -2337,12 +2340,12 @@ status_all() {
     else
         info "OpenCode CLI NOT installed (optional, runs natively)"
     fi
-    local opencode_desktop_format
-    opencode_desktop_format=$(_opencode_desktop_detect)
-    if [ -n "$opencode_desktop_format" ]; then
-        local opencode_desktop_ver
-        opencode_desktop_ver=$(_opencode_desktop_state_get VERSION)
-        ok "OpenCode Desktop installed (format: $opencode_desktop_format, version: ${opencode_desktop_ver:-unknown})"
+    local opencode_desktopformat
+    opencode_desktopformat=$(_opencode_desktop_detect)
+    if [ -n "$opencode_desktopformat" ]; then
+        local opencode_desktopver
+        opencode_desktopver=$(_opencode_desktop_state_get VERSION)
+        ok "OpenCode Desktop installed (format: $opencode_desktopformat, version: ${opencode_desktopver:-unknown})"
     else
         info "OpenCode Desktop NOT installed (optional, GUI app)"
     fi
@@ -2350,7 +2353,7 @@ status_all() {
     echo -e "\n ${text_bold}--- GPU -----------------------------------------${text_reset}"
     if [ "$has_gpu" = true ]; then
         ok "NVIDIA GPU detected"
-        if [ "$hasnvidia_docker" = true ]; then
+        if [ "$nvidia_hasdocker" = true ]; then
             ok "NVIDIA runtime configured in Docker"
         else
             warn "NVIDIA runtime not configured in Docker -alert"
@@ -2361,7 +2364,7 @@ status_all() {
 
     echo ""
     line
-    info "Base directory: ${aibase_dir}"
+    info "Base directory: ${ai_basedir}"
 }
 
 # DOCKER UPDATE
@@ -2415,12 +2418,12 @@ update_ai_containers() {
 update_components() {
     step "Updating AI Stack Components"
 
-    if [ ! -f "${aibase_dir}/docker-compose.yml" ]; then
+    if [ ! -f "${ai_basedir}/docker-compose.yml" ]; then
         err "Stack missing; run: sudo bash aistack.sh --install -abort"
         return 1
     fi
 
-    cd "${aibase_dir}"
+    cd "${ai_basedir}"
 
     echo ""
     echo "==== AI Stack Update Menu ===="
@@ -2478,7 +2481,7 @@ install_all() {
     [ "$native_ollama" = true ] && native_warn=true
     [ "$native_openwebui" = true ] && native_warn=true
     [ "$native_portainer" = true ] && native_warn=true
-    [ "$webuiport_used" = true ] && native_warn=true
+    [ "$openwebui_portused" = true ] && native_warn=true
 
     if [ "$native_warn" = true ]; then
         echo ""
@@ -2488,7 +2491,7 @@ install_all() {
         echo ""
         [ "$native_ollama" = true ] && warn "Ollama is installed natively on this system -alert"
         [ "$native_openwebui" = true ] && warn "Open WebUI is installed natively -alert"
-        [ "$webuiport_used" = true ] && warn "A service is using port ${openwebui_port} outside Docker -alert"
+        [ "$openwebui_portused" = true ] && warn "A service is using port ${openwebui_port} outside Docker -alert"
         [ "$native_portainer" = true ] && warn "A service is using port ${portainer_port} outside Docker -alert"
         echo ""
         echo -e " ${text_dim}These may conflict with Docker-based installation${text_reset}"
@@ -2549,9 +2552,9 @@ install_all() {
     echo -e " ${text_dim}To install it, select option 5 from main menu${text_reset}"
     echo ""
     echo -e " ${text_bold}Useful commands:${text_reset}"
-    echo -e " ${text_dim}View logs: cd ${aibase_dir} && docker compose logs -f${text_reset}"
-    echo -e " ${text_dim}Stop stack: cd ${aibase_dir} && docker compose down${text_reset}"
-    echo -e " ${text_dim}Start stack: cd ${aibase_dir} && docker compose up -d${text_reset}"
+    echo -e " ${text_dim}View logs: cd ${ai_basedir} && docker compose logs -f${text_reset}"
+    echo -e " ${text_dim}Stop stack: cd ${ai_basedir} && docker compose down${text_reset}"
+    echo -e " ${text_dim}Start stack: cd ${ai_basedir} && docker compose up -d${text_reset}"
     echo -e " ${text_dim}View status: sudo bash aistack.sh --status${text_reset}"
     echo ""
     echo -e " ${text_bold}${text_green}++++++++++++++++++++++++++++++++++++++++++++++++++++++${text_reset}"
@@ -2614,7 +2617,7 @@ install_lmstudio() {
         return 1
     fi
 
-    if [ -f "${aibase_dir}/lmstudio/LMStudio.AppImage" ]; then
+    if [ -f "${ai_basedir}/lmstudio/LMStudio.AppImage" ]; then
         ok "LM Studio is already installed"
         return 0
     fi
@@ -2628,9 +2631,9 @@ install_lmstudio() {
 
     # Download AppImage
     echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: Downloading LM Studio AppImage..."
-    sudo -u "$local_user" bash -c "mkdir -p \"${aibase_dir}/lmstudio\""
+    sudo -u "$local_user" bash -c "mkdir -p \"${ai_basedir}/lmstudio\""
     # download as .part and rename it when complete
-    local appimage="${aibase_dir}/lmstudio/LMStudio.AppImage"
+    local appimage="${ai_basedir}/lmstudio/LMStudio.AppImage"
     if ! download_file "download LM Studio" "https://lmstudio.ai/download/latest/linux/x64?format=AppImage" \
         "$appimage.part" --progress-bar; then
         err "Failed to download LM Studio -abort"
@@ -2648,7 +2651,7 @@ install_lmstudio() {
 [Desktop Entry]
 Name=LM Studio
 Comment=Run large language models locally
-Exec=${aibase_dir}/lmstudio/LMStudio.AppImage --no-sandbox
+Exec=${ai_basedir}/lmstudio/LMStudio.AppImage --no-sandbox
 Icon=lmstudio
 Terminal=false
 Type=Application
@@ -2659,7 +2662,7 @@ EOF
     # Create launcher in system PATH
     cat > /usr/local/bin/lmstudio << EOF
 #!/bin/bash
-exec ${aibase_dir}/lmstudio/LMStudio.AppImage --no-sandbox "\$@"
+exec ${ai_basedir}/lmstudio/LMStudio.AppImage --no-sandbox "\$@"
 EOF
     chmod +x /usr/local/bin/lmstudio
 
@@ -2673,8 +2676,8 @@ uninstall_lmstudio() {
     step "Uninstalling LM Studio"
 
     local found=false
-    [ -f "${aibase_dir}/lmstudio/LMStudio.AppImage" ] && found=true
-    [ -f "${aibase_dir}/lmstudio/LMStudio.AppImage.part" ] && found=true
+    [ -f "${ai_basedir}/lmstudio/LMStudio.AppImage" ] && found=true
+    [ -f "${ai_basedir}/lmstudio/LMStudio.AppImage.part" ] && found=true
     [ -f "/usr/local/bin/lmstudio" ] && found=true
     [ -f "/home/$local_user/.local/share/applications/lmstudio.desktop" ] && found=true
 
@@ -2683,8 +2686,8 @@ uninstall_lmstudio() {
         return 0
     fi
 
-    rm -f "${aibase_dir}/lmstudio/LMStudio.AppImage" "${aibase_dir}/lmstudio/LMStudio.AppImage.part"
-    rmdir "${aibase_dir}/lmstudio" 2>/dev/null || true
+    rm -f "${ai_basedir}/lmstudio/LMStudio.AppImage" "${ai_basedir}/lmstudio/LMStudio.AppImage.part"
+    rmdir "${ai_basedir}/lmstudio" 2>/dev/null || true
     rm -f "/usr/local/bin/lmstudio"
     rm -f "/home/$local_user/.local/share/applications/lmstudio.desktop"
 
@@ -2747,8 +2750,8 @@ menu_main() {
             5) menu_opencode ;;
             6) menu_lmstudio ;;
             7) detect_gpu; status_all; finish ;;
-            8) if [ -f "${aibase_dir}/docker-compose.yml" ]; then
-                    cd "${aibase_dir}" && docker compose logs | less -R
+            8) if [ -f "${ai_basedir}/docker-compose.yml" ]; then
+                    cd "${ai_basedir}" && docker compose logs | less -R
                 fi
                 finish ;;
             0) finish ;;

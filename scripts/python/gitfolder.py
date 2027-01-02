@@ -67,7 +67,8 @@ def fetch_all_pages(url):
             response = requests.get(next_url, headers=HEADERS,
                                     timeout=REQUEST_TIMEOUT)
         except requests.exceptions.RequestException as e:
-            print(f"WARNING: request error: {next_url} -> {e} -alert")
+            print("WARNING: request error: "
+                  f"{next_url} -> {e} -alert")
             return items, False
         if response.status_code != 200:
             print("WARNING: failed to retrieve folder "
@@ -91,7 +92,8 @@ def download_folder_from_github(repo_owner, repo_name, folder_path, output_dir,
     if not fetch_ok and not contents:
         return False
     if isinstance(contents, dict):
-        print("WARNING: URL is not a folder; download skipped -alert")
+        print("WARNING: URL is not a folder; "
+              "download skipped -alert")
         return False
     os.makedirs(output_dir, exist_ok=True)
     ok = fetch_ok
@@ -113,8 +115,8 @@ def download_folder_from_github(repo_owner, repo_name, folder_path, output_dir,
                                              subfolder_output_dir,
                                              branch) and ok
         else:
-            print(f"WARNING: unsupported type '{item['type']}' skipped: "
-                  f"{item['name']} -alert")
+            print("WARNING: unsupported type "
+                  f"'{item['type']}' skipped: {item['name']} -alert")
             ok = False
     return ok
 
@@ -122,13 +124,13 @@ def download_folder_from_github(repo_owner, repo_name, folder_path, output_dir,
 def download_item(item, output_dir):
     file_url = item.get("download_url")
     if not file_url:
-        print(f"WARNING: no download_url, skipped: {item.get('name',
-                                                             '?')} -alert")
+        print("WARNING: no download_url, skipped: "
+              f"{item.get('name', '?')} -alert")
         return False
     safe_name = sanitize_path_component(item["name"])
     if not safe_name:
-        print(f"INFO: skipped unsafe filename: {item.get('name',
-                                                         '?')!r} -skip")
+        print("INFO: skipped unsafe filename: "
+              f"{item.get('name', '?')!r} -skip")
         return False
     try:
         response = requests.get(file_url, headers=HEADERS,
@@ -137,8 +139,8 @@ def download_item(item, output_dir):
         print(f"WARNING: request error: {file_url} -> {e} -alert")
         return False
     if response.status_code != 200:
-        print(f"WARNING: failed to download [{response.status_code}]: "
-              f"{file_url} -alert")
+        print("WARNING: failed to download "
+              f"[{response.status_code}]: {file_url} -alert")
         return False
     os.makedirs(output_dir, exist_ok=True)
     file_path = os.path.join(output_dir, safe_name)
@@ -155,20 +157,21 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         print("Usage: python3 gitfolder.py <github_url>")
         sys.exit(1)
+    print("INFO: gitfolder start...")
     url = sys.argv[1]
     parsed_url = urlparse(url)
     path_parts = parsed_url.path.strip("/").split("/")
     if parsed_url.netloc == "raw.githubusercontent.com" or (
             len(path_parts) > 2 and path_parts[2] == "blob"):
-        print("ERROR: URL points to a file, "
-              "this script downloads folders only -abort")
+        print("ERROR: URL is a file, "
+              "only folders are supported -abort")
         sys.exit(1)
     if parsed_url.netloc not in ("github.com", "www.github.com"):
         print("ERROR: only GitHub URLs are supported -abort")
         sys.exit(1)
     if len(path_parts) < 2:
-        print("ERROR: URL must include at least owner "
-              "and repository name -abort")
+        print("ERROR: URL must include owner "
+              "and repository -abort")
         sys.exit(1)
     repo_owner = path_parts[0]
     repo_name = path_parts[1]
@@ -176,7 +179,7 @@ if __name__ == "__main__":
     if len(path_parts) < 3:
         folder_path = ""
         output_dir = repo_name
-    elif path_parts[2] in ("tree", "blob"):
+    elif path_parts[2] == "tree":
         if len(path_parts) < 4:
             folder_path = ""
             output_dir = repo_name
@@ -203,3 +206,4 @@ if __name__ == "__main__":
                                        output_dir, branch):
         print("ERROR: folder download failed -abort")
         sys.exit(1)
+    print("INFO: gitfolder done")

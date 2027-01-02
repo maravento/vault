@@ -245,22 +245,22 @@ install_docker() {
         fi
 
         # Download the key to a temp file and verify its fingerprint before trusting it
-        docker_gpg_expected_fpr="9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
-        docker_gpg_tmp="$key_stage/docker.asc"
-        if ! retry_cmd "download signing key" curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "$docker_gpg_tmp"; then
+        docker_expectedfpr="9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
+        docker_keyfile="$key_stage/docker.asc"
+        if ! retry_cmd "download signing key" curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "$docker_keyfile"; then
                 echo "$(date '+%Y-%m-%d %H:%M:%S') PARTIAL: https://download.docker.com/linux/ubuntu/gpg"
                 rm -rf -- "$key_stage"
                 exit 1
         fi
         echo "$(date '+%Y-%m-%d %H:%M:%S') SAVED: gpg"
-        docker_gpg_actual_fpr=$(gpg --with-colons --import-options show-only --import --fingerprint "$docker_gpg_tmp" 2>/dev/null | awk -F: '/^fpr:/{print $10; exit}')
-        if [ "$docker_gpg_actual_fpr" != "$docker_gpg_expected_fpr" ]; then
-                echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] Docker GPG fingerprint mismatch, got: ${docker_gpg_actual_fpr:-none}" >&2
-                echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [2/2] expected: $docker_gpg_expected_fpr -abort" >&2
+        docker_actualfpr=$(gpg --with-colons --import-options show-only --import --fingerprint "$docker_keyfile" 2>/dev/null | awk -F: '/^fpr:/{print $10; exit}')
+        if [ "$docker_actualfpr" != "$docker_expectedfpr" ]; then
+                echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [1/2] Docker GPG fingerprint is ${docker_actualfpr:-none}, expected:" >&2
+                echo "$(date '+%Y-%m-%d %H:%M:%S') ERROR: [2/2] $docker_expectedfpr -abort" >&2
                 rm -rf -- "$key_stage"
                 exit 1
         fi
-        if ! gpg --dearmor -o "$key_stage/docker.gpg" "$docker_gpg_tmp" ||
+        if ! gpg --dearmor -o "$key_stage/docker.gpg" "$docker_keyfile" ||
               ! chmod 644 "$key_stage/docker.gpg" ||
               ! mv -fT -- "$key_stage/docker.gpg" "$key_dir/docker.gpg"; then
                 rm -rf -- "$key_stage"
